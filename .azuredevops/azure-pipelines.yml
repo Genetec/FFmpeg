@@ -1,0 +1,260 @@
+trigger:
+  branches:
+    include:
+    - release/genetec/*
+
+pool:
+  vmImage: 'windows-latest'
+
+name: 'FFMPEGCompilation_$(Date:yyyMMdd)_$(Rev:r)'
+
+variables:
+- name: fullBranchName
+  value: $[ replace(variables['Build.SourceBranch'], 'refs/heads/', '') ]
+- name: toolsDir
+  value: 'C:\tools'
+- name: dav1dRepo
+  value: 'https://code.videolan.org/videolan/dav1d.git'
+- name: dav1dLocalRepoPath
+  value: 'C:\dav1d'
+- name: dav1dx64BuildOutput
+  value: '$(toolsDir)\build64'
+- name: dav1dx86BuildOutput
+  value: '$(toolsDir)\build32'
+- name: ffmpegx64BuildOutput
+  value: '$(toolsDir)\ffmpeg\build64'
+- name: ffmpegx86BuildOutput
+  value: '$(toolsDir)\ffmpeg\build32'
+
+parameters:
+  - name: dav1dVersion
+    displayName: Version of the dav1d library used for compiling FFMPEG
+    type: string
+    default: "latest"
+  - name: ffmpegForkBinariesVersion
+    displayName: Version of the FFMPEG artifacts (keep 'auto' to use the branch name as the version)
+    type: string
+    default: "auto"
+
+resources:
+  repositories:
+    - repository: sharedTemplates
+      type: git
+      name: Administration/Genetec.SCMT.Templates
+
+stages:
+  - stage: CheckVersions
+    displayName: "Determine dav1d and FFMPEG versions"
+    jobs:
+      - job: CheckVersionsJob
+        steps:
+          - task: PowerShell@2
+            displayName: "Set FFMPEG binaries version"
+            name: setFfmpegBinVersion
+            inputs:
+              targetType: 'inline'
+              script: |
+                $SEMVER2_MAX_LENGTH = 127
+                $versionLength = "${{ parameters.ffmpegForkBinariesVersion }}".Length
+                $version = "${{ parameters.ffmpegForkBinariesVersion }}".Trim().Substring(0, [Math]::Min($SEMVER2_MAX_LENGTH, $versionLength)).ToLower()
+
+                if ($version -eq "auto") {
+                  if ("$(fullBranchName)" -notlike "release/genetec/[0-9].[0-9]*") {
+                    throw "The Version of the FFMPEG artifacts parameter must be provided when triggering this pipeline manually from a non-release branch."
+                  }
+
+                  $ffmpegVersion = ($(fullBranchName) -split '/')[-1]
+                  $ffmpegVersion = $ffmpegVersion.Substring(0, [Math]::Min($SEMVER2_MAX_LENGTH, $ffmpegVersion.Length))
+                  
+                  $buildNumber = "$(Build.BuildNumber)"
+                  [int]$rev = ($buildNumber -split '_')[-1]
+                  $rev--
+
+                  if ($ffmpegVersion -like "[0-9].[0-9]") {
+                    $version = "$ffmpegVersion.0-$rev"
+                  } else {
+                    $version = "$ffmpegVersion-$rev"
+                  }
+                }
+
+                if ($version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[A-Za-z0-9]+)?$') {
+                  throw "Invalid version '$version'. Expected MAJOR.MINOR.PATCH with optional '-[a-z0-9]+' and max length 128."
+                }
+
+                # Export it as a pipeline variable
+                Write-Host "FFMPEG binaries version: $version"
+                Write-Host "##vso[task.setvariable variable=ffmpegBinariesVersion;isOutput=true]$version"
+
+          - task: PowerShell@2
+            displayName: "Get dav1d version"
+            name: getDav1dVersion
+            inputs:
+              targetType: 'inline'
+              script: |
+                $version = "${{ parameters.dav1dVersion }}".Trim()
+
+                git clone $(dav1dRepo) $(dav1dLocalRepoPath)
+                cd $(dav1dLocalRepoPath)
+
+                if ($version -eq "latest") {
+                  $version = git describe --tags --abbrev=0
+                } else {
+                  git checkout $version
+                  if ($LASTEXITCODE -ne 0) {
+                    throw "git checkout failed for version '$version' (exit code $LASTEXITCODE)."
+                  }
+                }
+
+                # Export it as a pipeline variable
+                Write-Host "Detected dav1d version: $version"
+                Write-Host "##vso[task.setvariable variable=dav1dVersion;isOutput=true]$version"
+
+  
+  - stage: CompileDav1d
+    displayName: "Compile dav1d (parallel x64/x86)"
+    dependsOn: CheckVersions
+    jobs:
+      - job: CompileDav1d
+        displayName: "Compile dav1d"
+        variables:
+          dav1dVersion: $[ stageDependencies.CheckVersions.CheckVersionsJob.outputs['getDav1dVersion.dav1dVersion'] ]
+        strategy:
+          matrix:
+            x64:
+              Arch: 'x64'
+              PackageName: 'dav1d-x64'
+              BuildOut: '$(dav1dx64BuildOutput)'
+            x86:
+              Arch: 'x86'
+              PackageName: 'dav1d-x86'
+              BuildOut: '$(dav1dx86BuildOutput)'
+          maxParallel: 2
+        steps:
+          - template: steps/universal-check-download.yml@sharedTemplates
+            parameters:
+              packageName: '$(PackageName)'
+              packageVersion: '$(dav1dVersion)'
+              existVariableName: 'artifact-exists'
+
+          - task: PowerShell@2
+            displayName: "Install build tools"
+            condition: ne(variables['artifact-exists'], 'true')
+            inputs:
+              targetType: 'inline'
+              script: |
+                choco install nasm meson ninja -y
+                refreshenv
+                Write-Host "##vso[task.prependpath]C:\Program Files\Meson"
+                Write-Host "##vso[task.prependpath]C:\Program Files\NASM"
+
+          - checkout: self
+            condition: ne(variables['artifact-exists'], 'true')
+
+          - task: PowerShell@2
+            displayName: "Build dav1d $(Arch)"
+            condition: ne(variables['artifact-exists'], 'true')
+            inputs:
+              filePath: $(Build.SourcesDirectory)/.azuredevops/scripts/buildDav1d.ps1
+              arguments: >
+                -Arch $(Arch)
+                -OutputDir $(BuildOut)
+                -Dav1dRepo $(dav1dRepo)
+                -Dav1dLocalRepoPath $(dav1dLocalRepoPath)
+                -Dav1dVersion $(dav1dVersion)
+
+          - task: UniversalPackages@0
+            displayName: "Publish $(PackageName) to feeds"
+            condition: and(succeeded(), ne(variables['artifact-exists'], 'true'))
+            inputs:
+              command: publish
+              publishDirectory: '$(BuildOut)'
+              vstsFeedPublish: 'CommonFeed'
+              vstsFeedPackagePublish: '$(PackageName)'
+              versionOption: 'custom'
+              versionPublish: '$(dav1dVersion)'
+              packagePublishDescription: '$(PackageName) binaries'
+
+  - stage: CompileFFMPEG
+    displayName: "Compile FFMPEG (parallel x64/x86)"
+    dependsOn:
+      - CheckVersions
+      - CompileDav1d
+    jobs:
+      - job: CompileFFMPEG
+        displayName: "Compile FFMPEG"
+        variables:
+          dav1dVersion: $[ stageDependencies.CheckVersions.CheckVersionsJob.outputs['getDav1dVersion.dav1dVersion'] ]
+          ffmpegBinariesVersion: $[ stageDependencies.CheckVersions.CheckVersionsJob.outputs['setFfmpegBinVersion.ffmpegBinariesVersion'] ]
+        strategy:
+          matrix:
+            x64:
+              Arch: 'x64'
+              FfmpegPackage: 'ffmpeg-x64'
+              Dav1dPackage: 'dav1d-x64'
+              Dav1dRestoreDir: '$(dav1dx64BuildOutput)'
+              FfmpegOut: '$(ffmpegx64BuildOutput)'
+            x86:
+              Arch: 'x86'
+              FfmpegPackage: 'ffmpeg-x86'
+              Dav1dPackage: 'dav1d-x86'
+              Dav1dRestoreDir: '$(dav1dx86BuildOutput)'
+              FfmpegOut: '$(ffmpegx86BuildOutput)'
+          maxParallel: 2
+        steps:
+          - template: steps/universal-check-download.yml@sharedTemplates
+            parameters:
+              packageName: '$(FfmpegPackage)'
+              packageVersion: '$(ffmpegBinariesVersion)'
+              existVariableName: 'ffmpeg-exists'
+
+          - template: steps/universal-check-download.yml@sharedTemplates
+            parameters:
+              packageName: '$(Dav1dPackage)'
+              packageVersion: '$(dav1dVersion)'
+              downloadDirectory: '$(Dav1dRestoreDir)'
+              restoreVariableName: 'dav1d-restored'
+
+          - task: PowerShell@2
+            displayName: "Install build tools"
+            condition: >
+              and(
+                ne(variables['ffmpeg-exists'], 'true'),
+                eq(variables['dav1d-restored'], 'true')
+              )
+            inputs:
+              targetType: 'inline'
+              script: |
+                choco install msys2 yasm -y
+                refreshenv
+                Write-Host "##vso[task.prependpath]$(toolsDir)\msys64"
+                Write-Host "##vso[task.prependpath]$(toolsDir)\msys64\usr\bin"
+
+          - checkout: self
+            condition: ne(variables['ffmpeg-exists'], 'true')
+
+          - task: PowerShell@2
+            displayName: "Build ffmpeg $(Arch)"
+            condition: >
+              and(
+                ne(variables['ffmpeg-exists'], 'true'),
+                eq(variables['dav1d-restored'], 'true')
+              )
+            inputs:
+              filePath: $(Build.SourcesDirectory)/.azuredevops/scripts/buildFfmpeg.ps1
+              arguments: >
+                -Arch $(Arch)
+                -GenetecFfmpegForkLocalRepoPath $(Build.SourcesDirectory)
+                -OutputDir $(FfmpegOut)
+
+          - task: UniversalPackages@0
+            displayName: "Publish $(FfmpegPackage) to feeds"
+            condition: and(succeeded(), ne(variables['ffmpeg-exists'], 'true'))
+            inputs:
+              command: publish
+              publishDirectory: '$(FfmpegOut)'
+              vstsFeedPublish: 'CommonFeed'
+              vstsFeedPackagePublish: '$(FfmpegPackage)'
+              versionOption: 'custom'
+              versionPublish: '$(ffmpegBinariesVersion)'
+              packagePublishDescription: 'FFMPEG $(Arch) headers + libs + dlls + pdbs'
+                

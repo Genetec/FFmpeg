@@ -1,3 +1,50 @@
+## How to compile FFMPEG
+> **Note**: A compilation of FFMPEG will be triggered on every push to a branch matching the following pattern : release/genetec/*
+
+1. Add the official FFmpeg repository to your remotes : 
+```bash
+  git remote add upstream https://github.com/ffmpeg/ffmpeg
+```
+
+2. Fetch the upstream into your repo :
+```bash
+  git fetch upstream
+```
+
+Checkout the tag/version you want to build :
+```bash 
+  git checkout n<version> # (Ex: n8.0.1)
+```
+
+3. Create a branch for the Genetec fork of that version :
+```bash
+  git switch -c release/genetec/<version>
+```
+
+4. Apply the following patches from this repo:
+  - **TODO: To be determined by the AvCodec team**
+
+5. Add the pipeline folder from `main` **(maybe this should be done as a patch as well TODO : TBD)** :
+```bash
+  git checkout origin/main -- .azuredevops
+```
+
+6. If necessary, stage and commit any other required changes
+
+7. Push the branch to this repository :
+```bash
+  git push --set-upstream origin release/genetec/<version>
+```
+
+8. The push will trigger a compilation pipeline that can be found [here](https://dev.azure.com/GenetecCentral/InnerSource/_build?pipelineNameFilter=Video.Ffmpeg)
+
+9. Once the compilation pipeline completes, the x64 and x86 FFMPEG binaries will have been uploaded to the CommonFeed of the organisation :
+  - [ffmpeg-x64](https://dev.azure.com/GenetecCentral/InnerSource/_artifacts/feed/CommonFeed/UPack/ffmpeg-x64/overview/8.0.0-testparallel-0)
+  - [ffmpeg-x86](https://dev.azure.com/GenetecCentral/InnerSource/_artifacts/feed/CommonFeed/UPack/ffmpeg-x86/overview/8.0.0-testparallel-0)
+
+10. If you want to generate new nuget packages for AvCodec.Native and AvCodec, follow the instructions in the [README of the Genetec.AvCodec](https://dev.azure.com/GenetecCentral/InnerSource/_git/Genetec.AvCodec.Generator)
+
+
 FFmpeg README
 =============
 
