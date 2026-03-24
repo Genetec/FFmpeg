@@ -22,7 +22,10 @@ Checkout the tag/version you want to build :
 ```
 
 4. Apply the following patches from this repo:
-  - **TODO: To be determined by the AvCodec team**
+  * [533aeaf3b4cdbf1c56a3e0f2307647d313030769](https://dev.azure.com/GenetecCentral/InnerSource/_git/Genetec.Video.Ffmpeg/commit/533aeaf3b4cdbf1c56a3e0f2307647d313030769) -- originally commit `328afe6508857ebe84dbb72b0afe9796be381022` from https://github.com/undelimited/ffmpeg-ha/commits/001-avabort
+  * [213508c34878fb66df1ab699b161e426c4aa83d4](https://dev.azure.com/GenetecCentral/InnerSource/_git/Genetec.Video.Ffmpeg/commit/213508c34878fb66df1ab699b161e426c4aa83d4) -- originally commit `b267b0995e1ef81cc038d07bf2c5a2c45317b0c4` from https://github.com/undelimited/ffmpeg-ha/commits/001-avabort
+  * [1f9a052b5a543c0a96463ca6fbc4c2f6bc696fdd](https://dev.azure.com/GenetecCentral/InnerSource/_git/Genetec.Video.Ffmpeg/commit/1f9a052b5a543c0a96463ca6fbc4c2f6bc696fdd) -- in the waitlist to be merged in FFmpeg `main`.
+  * [d4f06bb4c2a01fba256ff1deb8a9359e8277a787](https://dev.azure.com/GenetecCentral/InnerSource/_git/Genetec.Video.Ffmpeg/commit/d4f06bb4c2a01fba256ff1deb8a9359e8277a787) -- Fix avassert.h compilation porblem and add sourcelink.json.
 
 5. Add the pipeline folder from `main` **(maybe this should be done as a patch as well TODO : TBD)** :
 ```bash
