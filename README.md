@@ -27,6 +27,19 @@ Checkout the tag/version you want to build :
   * [1f9a052b5a543c0a96463ca6fbc4c2f6bc696fdd](https://dev.azure.com/GenetecCentral/InnerSource/_git/Genetec.Video.Ffmpeg/commit/1f9a052b5a543c0a96463ca6fbc4c2f6bc696fdd) -- in the waitlist to be merged in FFmpeg `main`.
   * [d4f06bb4c2a01fba256ff1deb8a9359e8277a787](https://dev.azure.com/GenetecCentral/InnerSource/_git/Genetec.Video.Ffmpeg/commit/d4f06bb4c2a01fba256ff1deb8a9359e8277a787) -- Fix avassert.h compilation porblem and add sourcelink.json.
 
+```bash
+  git cherry-pick 533aeaf3b4cdbf1c56a3e0f2307647d313030769
+```
+```bash
+  git cherry-pick 213508c34878fb66df1ab699b161e426c4aa83d4
+```
+```bash
+  git cherry-pick 1f9a052b5a543c0a96463ca6fbc4c2f6bc696fdd
+```
+```bash
+  git cherry-pick d4f06bb4c2a01fba256ff1deb8a9359e8277a787
+```
+
 5. Add the pipeline folder from `main` **(maybe this should be done as a patch as well TODO : TBD)** :
 ```bash
   git checkout origin/main -- .azuredevops
