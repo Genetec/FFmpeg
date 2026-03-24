@@ -40,6 +40,20 @@ Checkout the tag/version you want to build :
   git cherry-pick d4f06bb4c2a01fba256ff1deb8a9359e8277a787
 ```
 
+4.1 Update sourcelink.json with the commit version of the ffmepg branch. 
+  To get the commit version:
+```bash 
+  git rev-parse n<version> # (Ex: n8.0.1)
+```
+  Replace the commit version in sourcelink.json:
+```bash
+  {
+    "documents": {
+      "/c/git/Genetec.Video.Ffmpeg/*": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/<commitId>/*"
+    }
+  }
+```
+
 5. Add the pipeline folder from `main` **(maybe this should be done as a patch as well TODO : TBD)** :
 ```bash
   git checkout origin/main -- .azuredevops
