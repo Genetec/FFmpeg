@@ -50,3 +50,6 @@
 /libavfilter/vulkan/*.c
 /.*/
 !/.forgejo/
+
+# VsChromium configuration. It's a Visual Studio Extension ( https://chromium.github.io/vs-chromium/#getting-started-project-file ) for code search
+vs-chromium-project.txt

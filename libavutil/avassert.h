@@ -31,6 +31,7 @@
 #ifdef HAVE_AV_CONFIG_H
 #   include "config.h"
 #endif
+#include "abort.h"
 #include "attributes.h"
 #include "log.h"
 #include "macros.h"
@@ -43,7 +44,7 @@
     if (!(cond)) {                                                      \
         av_log(NULL, AV_LOG_PANIC, "Assertion %s failed at %s:%d\n",    \
                AV_STRINGIFY(cond), __FILE__, __LINE__);                 \
-        abort();                                                        \
+        av_abort_internal();                                            \
     }                                                                   \
 } while (0)
 
