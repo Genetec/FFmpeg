@@ -21,10 +21,12 @@
  * SOFTWARE.
  */
 
+#include "libavutil/mem.h"
 #include "libavutil/opt.h"
 #include "libavutil/pixdesc.h"
 #include "avfilter.h"
-#include "internal.h"
+#include "filters.h"
+#include "formats.h"
 #include "video.h"
 
 typedef struct DebandContext {
@@ -69,9 +71,11 @@ static const AVOption deband_options[] = {
 
 AVFILTER_DEFINE_CLASS(deband);
 
-static int query_formats(AVFilterContext *ctx)
+static int query_formats(const AVFilterContext *ctx,
+                         AVFilterFormatsConfig **cfg_in,
+                         AVFilterFormatsConfig **cfg_out)
 {
-    DebandContext *s = ctx->priv;
+    const DebandContext *s = ctx->priv;
 
     static const enum AVPixelFormat pix_fmts[] = {
         AV_PIX_FMT_GRAY8, AV_PIX_FMT_GRAY9, AV_PIX_FMT_GRAY10,
@@ -108,11 +112,8 @@ static int query_formats(AVFilterContext *ctx)
         AV_PIX_FMT_NONE
     };
 
-    AVFilterFormats *fmts_list = ff_make_format_list(s->coupling ? cpix_fmts : pix_fmts);
-    if (!fmts_list)
-        return AVERROR(ENOMEM);
-
-    return ff_set_common_formats(ctx, fmts_list);
+    return ff_set_pixel_formats_from_list2(ctx, cfg_in, cfg_out,
+                                            s->coupling ? cpix_fmts : pix_fmts);
 }
 
 static float frand(int x, int y)
@@ -426,9 +427,9 @@ static int filter_frame(AVFilterLink *inlink, AVFrame *in)
     av_frame_copy_props(out, in);
 
     td.in = in; td.out = out;
-    ctx->internal->execute(ctx, s->deband, &td, NULL, FFMIN3(s->planeheight[1],
-                                                             s->planeheight[2],
-                                                             ff_filter_get_nb_threads(ctx)));
+    ff_filter_execute(ctx, s->deband, &td, NULL,
+                      FFMIN3(s->planeheight[1], s->planeheight[2],
+                             ff_filter_get_nb_threads(ctx)));
 
     av_frame_free(&in);
     return ff_filter_frame(outlink, out);
@@ -460,26 +461,17 @@ static const AVFilterPad avfilter_vf_deband_inputs[] = {
         .config_props = config_input,
         .filter_frame = filter_frame,
     },
-    { NULL }
 };
 
-static const AVFilterPad avfilter_vf_deband_outputs[] = {
-    {
-        .name = "default",
-        .type = AVMEDIA_TYPE_VIDEO,
-    },
-    { NULL }
-};
-
-AVFilter ff_vf_deband = {
-    .name          = "deband",
-    .description   = NULL_IF_CONFIG_SMALL("Debands video."),
+const FFFilter ff_vf_deband = {
+    .p.name        = "deband",
+    .p.description = NULL_IF_CONFIG_SMALL("Debands video."),
+    .p.priv_class  = &deband_class,
+    .p.flags       = AVFILTER_FLAG_SUPPORT_TIMELINE_GENERIC | AVFILTER_FLAG_SLICE_THREADS,
     .priv_size     = sizeof(DebandContext),
-    .priv_class    = &deband_class,
     .uninit        = uninit,
-    .query_formats = query_formats,
-    .inputs        = avfilter_vf_deband_inputs,
-    .outputs       = avfilter_vf_deband_outputs,
-    .flags         = AVFILTER_FLAG_SUPPORT_TIMELINE_GENERIC | AVFILTER_FLAG_SLICE_THREADS,
+    FILTER_INPUTS(avfilter_vf_deband_inputs),
+    FILTER_OUTPUTS(ff_video_default_filterpad),
+    FILTER_QUERY_FUNC2(query_formats),
     .process_command = process_command,
 };

@@ -21,7 +21,7 @@
 
 #include <string.h>
 #include "checkasm.h"
-#include "libavcodec/hevcdsp.h"
+#include "libavcodec/hevc/dsp.h"
 #include "libavutil/common.h"
 #include "libavutil/internal.h"
 #include "libavutil/intreadwrite.h"
@@ -40,11 +40,18 @@ static const int offsets[] = {0, 255, -1 };
     do {                                             \
         uint32_t mask = pixel_mask[bit_depth - 8];   \
         int k;                                       \
-        for (k = 0; k < BUF_SIZE; k += 4) {          \
+        for (k = 0; k < BUF_SIZE + SRC_EXTRA; k += 4) { \
             uint32_t r = rnd() & mask;               \
             AV_WN32A(buf0 + k, r);                   \
             AV_WN32A(buf1 + k, r);                   \
-            r = rnd();                               \
+        }                                            \
+    } while (0)
+
+#define randomize_buffers_dst()                      \
+    do {                                             \
+        int k;                                       \
+        for (k = 0; k < BUF_SIZE; k += 4) {          \
+            uint32_t r = rnd();                      \
             AV_WN32A(dst0 + k, r);                   \
             AV_WN32A(dst1 + k, r);                   \
         }                                            \
@@ -65,24 +72,27 @@ static const int offsets[] = {0, 255, -1 };
 #define src0 (buf0 + 2 * 4 * MAX_PB_SIZE) /* hevc qpel functions read data from negative src pointer offsets */
 #define src1 (buf1 + 2 * 4 * MAX_PB_SIZE)
 
-void checkasm_check_hevc_qpel(void)
+/* FIXME: Does the need for SRC_EXTRA for these tests indicate a bug? */
+#define SRC_EXTRA 8
+
+static void checkasm_check_hevc_qpel(void)
 {
-    LOCAL_ALIGNED_32(uint8_t, buf0, [BUF_SIZE]);
-    LOCAL_ALIGNED_32(uint8_t, buf1, [BUF_SIZE]);
+    LOCAL_ALIGNED_32(uint8_t, buf0, [BUF_SIZE + SRC_EXTRA]);
+    LOCAL_ALIGNED_32(uint8_t, buf1, [BUF_SIZE + SRC_EXTRA]);
     LOCAL_ALIGNED_32(uint8_t, dst0, [BUF_SIZE]);
     LOCAL_ALIGNED_32(uint8_t, dst1, [BUF_SIZE]);
 
     HEVCDSPContext h;
-    int size, bit_depth, i, j, row;
-    declare_func_emms(AV_CPU_FLAG_MMX | AV_CPU_FLAG_MMXEXT, void, int16_t *dst, uint8_t *src, ptrdiff_t srcstride,
-                                                                  int height, intptr_t mx, intptr_t my, int width);
+    int idx, bit_depth, i, j;
+    declare_func(void, int16_t *dst, const uint8_t *src, ptrdiff_t srcstride,
+                 int height, intptr_t mx, intptr_t my, int width);
 
     for (bit_depth = 8; bit_depth <= 12; bit_depth++) {
         ff_hevc_dsp_init(&h, bit_depth);
 
         for (i = 0; i < 2; i++) {
             for (j = 0; j < 2; j++) {
-                for (size = 1; size < 10; size++) {
+                for (idx = 1; idx < FF_ARRAY_ELEMS(sizes); idx++) {
                     const char *type;
                     switch ((j << 1) | i) {
                     case 0: type = "pel_pixels"; break; // 0 0
@@ -91,16 +101,17 @@ void checkasm_check_hevc_qpel(void)
                     case 3: type = "qpel_hv"; break; // 1 1
                     }
 
-                    if (check_func(h.put_hevc_qpel[size][j][i], "put_hevc_%s%d_%d", type, sizes[size], bit_depth)) {
+                    if (check_func(h.put_hevc_qpel[idx][j][i],
+                                   "put_hevc_%s%d_%d", type, sizes[idx], bit_depth)) {
                         int16_t *dstw0 = (int16_t *) dst0, *dstw1 = (int16_t *) dst1;
                         randomize_buffers();
-                        call_ref(dstw0, src0, sizes[size] * SIZEOF_PIXEL, sizes[size], i, j, sizes[size]);
-                        call_new(dstw1, src1, sizes[size] * SIZEOF_PIXEL, sizes[size], i, j, sizes[size]);
-                        for (row = 0; row < size[sizes]; row++) {
-                            if (memcmp(dstw0 + row * MAX_PB_SIZE, dstw1 + row * MAX_PB_SIZE, sizes[size] * SIZEOF_PIXEL))
-                                fail();
-                        }
-                        bench_new(dstw1, src1, sizes[size] * SIZEOF_PIXEL, sizes[size], i, j, sizes[size]);
+                        randomize_buffers_dst();
+                        call_ref(dstw0, src0, sizes[idx] * SIZEOF_PIXEL, sizes[idx], i, j, sizes[idx]);
+                        call_new(dstw1, src1, sizes[idx] * SIZEOF_PIXEL, sizes[idx], i, j, sizes[idx]);
+                        checkasm_check(int16_t, dstw0, MAX_PB_SIZE * sizeof(int16_t),
+                                                dstw1, MAX_PB_SIZE * sizeof(int16_t),
+                                                sizes[idx], sizes[idx], "dst");
+                        bench_new(dstw1, src1, sizes[idx] * SIZEOF_PIXEL, sizes[idx], i, j, sizes[idx]);
                     }
                 }
             }
@@ -109,24 +120,24 @@ void checkasm_check_hevc_qpel(void)
     report("qpel");
 }
 
-void checkasm_check_hevc_qpel_uni(void)
+static void checkasm_check_hevc_qpel_uni(void)
 {
-    LOCAL_ALIGNED_32(uint8_t, buf0, [BUF_SIZE]);
-    LOCAL_ALIGNED_32(uint8_t, buf1, [BUF_SIZE]);
-    LOCAL_ALIGNED_32(uint8_t, dst0, [BUF_SIZE]);
-    LOCAL_ALIGNED_32(uint8_t, dst1, [BUF_SIZE]);
+    LOCAL_ALIGNED_32(uint8_t, buf0, [BUF_SIZE + SRC_EXTRA]);
+    LOCAL_ALIGNED_32(uint8_t, buf1, [BUF_SIZE + SRC_EXTRA]);
+    PIXEL_RECT(dst0, 64, 64);
+    PIXEL_RECT(dst1, 64, 64);
 
     HEVCDSPContext h;
-    int size, bit_depth, i, j;
-    declare_func_emms(AV_CPU_FLAG_MMX | AV_CPU_FLAG_MMXEXT, void, uint8_t *dst, ptrdiff_t dststride, uint8_t *src, ptrdiff_t srcstride,
-                                                                  int height, intptr_t mx, intptr_t my, int width);
+    int idx, bit_depth, i, j;
+    declare_func(void, uint8_t *dst, ptrdiff_t dststride, const uint8_t *src, ptrdiff_t srcstride,
+                 int height, intptr_t mx, intptr_t my, int width);
 
     for (bit_depth = 8; bit_depth <= 12; bit_depth++) {
         ff_hevc_dsp_init(&h, bit_depth);
 
         for (i = 0; i < 2; i++) {
             for (j = 0; j < 2; j++) {
-                for (size = 1; size < 10; size++) {
+                for (idx = 1; idx < FF_ARRAY_ELEMS(sizes); idx++) {
                     const char *type;
                     switch ((j << 1) | i) {
                     case 0: type = "pel_uni_pixels"; break; // 0 0
@@ -135,13 +146,23 @@ void checkasm_check_hevc_qpel_uni(void)
                     case 3: type = "qpel_uni_hv"; break; // 1 1
                     }
 
-                    if (check_func(h.put_hevc_qpel_uni[size][j][i], "put_hevc_%s%d_%d", type, sizes[size], bit_depth)) {
+                    if (check_func(h.put_hevc_qpel_uni[idx][j][i],
+                                   "put_hevc_%s%d_%d", type, sizes[idx], bit_depth)) {
                         randomize_buffers();
-                        call_ref(dst0, sizes[size] * SIZEOF_PIXEL, src0, sizes[size] * SIZEOF_PIXEL, sizes[size], i, j, sizes[size]);
-                        call_new(dst1, sizes[size] * SIZEOF_PIXEL, src1, sizes[size] * SIZEOF_PIXEL, sizes[size], i, j, sizes[size]);
-                        if (memcmp(dst0, dst1, sizes[size] * sizes[size] * SIZEOF_PIXEL))
-                            fail();
-                        bench_new(dst1, sizes[size] * SIZEOF_PIXEL, src1, sizes[size] * SIZEOF_PIXEL, sizes[size], i, j, sizes[size]);
+                        CLEAR_PIXEL_RECT(dst0);
+                        CLEAR_PIXEL_RECT(dst1);
+                        call_ref(dst0, dst0_stride,
+                                 src0, sizes[idx] * SIZEOF_PIXEL,
+                                 sizes[idx], i, j, sizes[idx]);
+                        call_new(dst1, dst1_stride,
+                                 src1, sizes[idx] * SIZEOF_PIXEL,
+                                 sizes[idx], i, j, sizes[idx]);
+                        checkasm_check_pixel_padded(dst0, dst0_stride,
+                                                    dst1, dst1_stride,
+                                                    sizes[idx], sizes[idx], "dst");
+                        bench_new(dst1, dst1_stride,
+                                  src1, sizes[idx] * SIZEOF_PIXEL,
+                                  sizes[idx], i, j, sizes[idx]);
                     }
                 }
             }
@@ -150,25 +171,25 @@ void checkasm_check_hevc_qpel_uni(void)
     report("qpel_uni");
 }
 
-void checkasm_check_hevc_qpel_uni_w(void)
+static void checkasm_check_hevc_qpel_uni_w(void)
 {
-    LOCAL_ALIGNED_32(uint8_t, buf0, [BUF_SIZE]);
-    LOCAL_ALIGNED_32(uint8_t, buf1, [BUF_SIZE]);
-    LOCAL_ALIGNED_32(uint8_t, dst0, [BUF_SIZE]);
-    LOCAL_ALIGNED_32(uint8_t, dst1, [BUF_SIZE]);
+    LOCAL_ALIGNED_32(uint8_t, buf0, [BUF_SIZE + SRC_EXTRA]);
+    LOCAL_ALIGNED_32(uint8_t, buf1, [BUF_SIZE + SRC_EXTRA]);
+    PIXEL_RECT(dst0, 64, 64);
+    PIXEL_RECT(dst1, 64, 64);
 
     HEVCDSPContext h;
-    int size, bit_depth, i, j;
+    int idx, bit_depth, i, j;
     const int *denom, *wx, *ox;
-    declare_func_emms(AV_CPU_FLAG_MMX | AV_CPU_FLAG_MMXEXT, void, uint8_t *dst, ptrdiff_t dststride, uint8_t *src, ptrdiff_t srcstride,
-                                                                  int height, int denom, int wx, int ox, intptr_t mx, intptr_t my, int width);
+    declare_func(void, uint8_t *dst, ptrdiff_t dststride, const uint8_t *src, ptrdiff_t srcstride,
+                 int height, int denom, int wx, int ox, intptr_t mx, intptr_t my, int width);
 
     for (bit_depth = 8; bit_depth <= 12; bit_depth++) {
         ff_hevc_dsp_init(&h, bit_depth);
 
         for (i = 0; i < 2; i++) {
             for (j = 0; j < 2; j++) {
-                for (size = 1; size < 10; size++) {
+                for (idx = 1; idx < FF_ARRAY_ELEMS(sizes); idx++) {
                     const char *type;
                     switch ((j << 1) | i) {
                     case 0: type = "pel_uni_w_pixels"; break; // 0 0
@@ -177,16 +198,26 @@ void checkasm_check_hevc_qpel_uni_w(void)
                     case 3: type = "qpel_uni_w_hv"; break; // 1 1
                     }
 
-                    if (check_func(h.put_hevc_qpel_uni_w[size][j][i], "put_hevc_%s%d_%d", type, sizes[size], bit_depth)) {
+                    if (check_func(h.put_hevc_qpel_uni_w[idx][j][i],
+                                   "put_hevc_%s%d_%d", type, sizes[idx], bit_depth)) {
                         for (denom = denoms; *denom >= 0; denom++) {
                             for (wx = weights; *wx >= 0; wx++) {
                                 for (ox = offsets; *ox >= 0; ox++) {
                                     randomize_buffers();
-                                    call_ref(dst0, sizes[size] * SIZEOF_PIXEL, src0, sizes[size] * SIZEOF_PIXEL, sizes[size], *denom, *wx, *ox, i, j, sizes[size]);
-                                    call_new(dst1, sizes[size] * SIZEOF_PIXEL, src1, sizes[size] * SIZEOF_PIXEL, sizes[size], *denom, *wx, *ox, i, j, sizes[size]);
-                                    if (memcmp(dst0, dst1, sizes[size] * sizes[size] * SIZEOF_PIXEL))
-                                        fail();
-                                    bench_new(dst1, sizes[size] * SIZEOF_PIXEL, src1, sizes[size] * SIZEOF_PIXEL, sizes[size], *denom, *wx, *ox, i, j, sizes[size]);
+                                    CLEAR_PIXEL_RECT(dst0);
+                                    CLEAR_PIXEL_RECT(dst1);
+                                    call_ref(dst0, dst0_stride,
+                                             src0, sizes[idx] * SIZEOF_PIXEL,
+                                             sizes[idx], *denom, *wx, *ox, i, j, sizes[idx]);
+                                    call_new(dst1, dst1_stride,
+                                             src1, sizes[idx] * SIZEOF_PIXEL,
+                                             sizes[idx], *denom, *wx, *ox, i, j, sizes[idx]);
+                                    checkasm_check_pixel_padded(dst0, dst0_stride,
+                                                                dst1, dst1_stride,
+                                                                sizes[idx], sizes[idx], "dst");
+                                    bench_new(dst1, dst1_stride,
+                                              src1, sizes[idx] * SIZEOF_PIXEL,
+                                              sizes[idx], *denom, *wx, *ox, i, j, sizes[idx]);
                                 }
                             }
                         }
@@ -198,27 +229,27 @@ void checkasm_check_hevc_qpel_uni_w(void)
     report("qpel_uni_w");
 }
 
-void checkasm_check_hevc_qpel_bi(void)
+static void checkasm_check_hevc_qpel_bi(void)
 {
-    LOCAL_ALIGNED_32(uint8_t, buf0, [BUF_SIZE]);
-    LOCAL_ALIGNED_32(uint8_t, buf1, [BUF_SIZE]);
-    LOCAL_ALIGNED_32(uint8_t, dst0, [BUF_SIZE]);
-    LOCAL_ALIGNED_32(uint8_t, dst1, [BUF_SIZE]);
+    LOCAL_ALIGNED_32(uint8_t, buf0, [BUF_SIZE + SRC_EXTRA]);
+    LOCAL_ALIGNED_32(uint8_t, buf1, [BUF_SIZE + SRC_EXTRA]);
+    PIXEL_RECT(dst0, 64, 64);
+    PIXEL_RECT(dst1, 64, 64);
     LOCAL_ALIGNED_32(int16_t, ref0, [BUF_SIZE]);
     LOCAL_ALIGNED_32(int16_t, ref1, [BUF_SIZE]);
 
     HEVCDSPContext h;
-    int size, bit_depth, i, j;
-    declare_func_emms(AV_CPU_FLAG_MMX | AV_CPU_FLAG_MMXEXT, void, uint8_t *dst, ptrdiff_t dststride, uint8_t *src, ptrdiff_t srcstride,
-                                                                  int16_t *src2,
-                                                                  int height, intptr_t mx, intptr_t my, int width);
+    int idx, bit_depth, i, j;
+    declare_func(void, uint8_t *dst, ptrdiff_t dststride, const uint8_t *src, ptrdiff_t srcstride,
+                 const int16_t *src2,
+                 int height, intptr_t mx, intptr_t my, int width);
 
     for (bit_depth = 8; bit_depth <= 12; bit_depth++) {
         ff_hevc_dsp_init(&h, bit_depth);
 
         for (i = 0; i < 2; i++) {
             for (j = 0; j < 2; j++) {
-                for (size = 1; size < 10; size++) {
+                for (idx = 1; idx < FF_ARRAY_ELEMS(sizes); idx++) {
                     const char *type;
                     switch ((j << 1) | i) {
                     case 0: type = "pel_bi_pixels"; break; // 0 0
@@ -227,13 +258,23 @@ void checkasm_check_hevc_qpel_bi(void)
                     case 3: type = "qpel_bi_hv"; break; // 1 1
                     }
 
-                    if (check_func(h.put_hevc_qpel_bi[size][j][i], "put_hevc_%s%d_%d", type, sizes[size], bit_depth)) {
+                    if (check_func(h.put_hevc_qpel_bi[idx][j][i],
+                                   "put_hevc_%s%d_%d", type, sizes[idx], bit_depth)) {
                         randomize_buffers_ref();
-                        call_ref(dst0, sizes[size] * SIZEOF_PIXEL, src0, sizes[size] * SIZEOF_PIXEL, ref0, sizes[size], i, j, sizes[size]);
-                        call_new(dst1, sizes[size] * SIZEOF_PIXEL, src1, sizes[size] * SIZEOF_PIXEL, ref1, sizes[size], i, j, sizes[size]);
-                        if (memcmp(dst0, dst1, sizes[size] * sizes[size] * SIZEOF_PIXEL))
-                            fail();
-                        bench_new(dst1, sizes[size] * SIZEOF_PIXEL, src1, sizes[size] * SIZEOF_PIXEL, ref1, sizes[size], i, j, sizes[size]);
+                        CLEAR_PIXEL_RECT(dst0);
+                        CLEAR_PIXEL_RECT(dst1);
+                        call_ref(dst0, dst0_stride,
+                                 src0, sizes[idx] * SIZEOF_PIXEL,
+                                 ref0, sizes[idx], i, j, sizes[idx]);
+                        call_new(dst1, dst1_stride,
+                                 src1, sizes[idx] * SIZEOF_PIXEL,
+                                 ref1, sizes[idx], i, j, sizes[idx]);
+                        checkasm_check_pixel_padded(dst0, dst0_stride,
+                                                    dst1, dst1_stride,
+                                                    sizes[idx], sizes[idx], "dst");
+                        bench_new(dst1, dst1_stride,
+                                  src1, sizes[idx] * SIZEOF_PIXEL,
+                                  ref1, sizes[idx], i, j, sizes[idx]);
                     }
                 }
             }
@@ -242,29 +283,29 @@ void checkasm_check_hevc_qpel_bi(void)
     report("qpel_bi");
 }
 
-void checkasm_check_hevc_qpel_bi_w(void)
+static void checkasm_check_hevc_qpel_bi_w(void)
 {
-    LOCAL_ALIGNED_32(uint8_t, buf0, [BUF_SIZE]);
-    LOCAL_ALIGNED_32(uint8_t, buf1, [BUF_SIZE]);
-    LOCAL_ALIGNED_32(uint8_t, dst0, [BUF_SIZE]);
-    LOCAL_ALIGNED_32(uint8_t, dst1, [BUF_SIZE]);
+    LOCAL_ALIGNED_32(uint8_t, buf0, [BUF_SIZE + SRC_EXTRA]);
+    LOCAL_ALIGNED_32(uint8_t, buf1, [BUF_SIZE + SRC_EXTRA]);
+    PIXEL_RECT(dst0, 64, 64);
+    PIXEL_RECT(dst1, 64, 64);
     LOCAL_ALIGNED_32(int16_t, ref0, [BUF_SIZE]);
     LOCAL_ALIGNED_32(int16_t, ref1, [BUF_SIZE]);
 
     HEVCDSPContext h;
-    int size, bit_depth, i, j;
+    int idx, bit_depth, i, j;
     const int *denom, *wx, *ox;
-    declare_func_emms(AV_CPU_FLAG_MMX | AV_CPU_FLAG_MMXEXT, void, uint8_t *dst, ptrdiff_t dststride, uint8_t *src, ptrdiff_t srcstride,
-                                                                  int16_t *src2,
-                                                                  int height, int denom, int wx0, int wx1,
-                                                                  int ox0, int ox1, intptr_t mx, intptr_t my, int width);
+    declare_func(void, uint8_t *dst, ptrdiff_t dststride, const uint8_t *src, ptrdiff_t srcstride,
+                 const int16_t *src2,
+                 int height, int denom, int wx0, int wx1,
+                 int ox0, int ox1, intptr_t mx, intptr_t my, int width);
 
     for (bit_depth = 8; bit_depth <= 12; bit_depth++) {
         ff_hevc_dsp_init(&h, bit_depth);
 
         for (i = 0; i < 2; i++) {
             for (j = 0; j < 2; j++) {
-                for (size = 1; size < 10; size++) {
+                for (idx = 1; idx < FF_ARRAY_ELEMS(sizes); idx++) {
                     const char *type;
                     switch ((j << 1) | i) {
                     case 0: type = "pel_bi_w_pixels"; break; // 0 0
@@ -273,16 +314,26 @@ void checkasm_check_hevc_qpel_bi_w(void)
                     case 3: type = "qpel_bi_w_hv"; break; // 1 1
                     }
 
-                    if (check_func(h.put_hevc_qpel_bi_w[size][j][i], "put_hevc_%s%d_%d", type, sizes[size], bit_depth)) {
+                    if (check_func(h.put_hevc_qpel_bi_w[idx][j][i],
+                                   "put_hevc_%s%d_%d", type, sizes[idx], bit_depth)) {
                         for (denom = denoms; *denom >= 0; denom++) {
                             for (wx = weights; *wx >= 0; wx++) {
                                 for (ox = offsets; *ox >= 0; ox++) {
                                     randomize_buffers_ref();
-                                    call_ref(dst0, sizes[size] * SIZEOF_PIXEL, src0, sizes[size] * SIZEOF_PIXEL, ref0, sizes[size], *denom, *wx, *wx, *ox, *ox, i, j, sizes[size]);
-                                    call_new(dst1, sizes[size] * SIZEOF_PIXEL, src1, sizes[size] * SIZEOF_PIXEL, ref1, sizes[size], *denom, *wx, *wx, *ox, *ox, i, j, sizes[size]);
-                                    if (memcmp(dst0, dst1, sizes[size] * sizes[size] * SIZEOF_PIXEL))
-                                        fail();
-                                    bench_new(dst1, sizes[size] * SIZEOF_PIXEL, src1, sizes[size] * SIZEOF_PIXEL, ref1, sizes[size], *denom, *wx, *wx, *ox, *ox, i, j, sizes[size]);
+                                    CLEAR_PIXEL_RECT(dst0);
+                                    CLEAR_PIXEL_RECT(dst1);
+                                    call_ref(dst0, dst0_stride,
+                                             src0, sizes[idx] * SIZEOF_PIXEL,
+                                             ref0, sizes[idx], *denom, *wx, *wx, *ox, *ox, i, j, sizes[idx]);
+                                    call_new(dst1, dst1_stride,
+                                             src1, sizes[idx] * SIZEOF_PIXEL,
+                                             ref1, sizes[idx], *denom, *wx, *wx, *ox, *ox, i, j, sizes[idx]);
+                                    checkasm_check_pixel_padded(dst0, dst0_stride,
+                                                                dst1, dst1_stride,
+                                                                sizes[idx], sizes[idx], "dst");
+                                    bench_new(dst1, dst1_stride,
+                                              src1, sizes[idx] * SIZEOF_PIXEL,
+                                              ref1, sizes[idx], *denom, *wx, *wx, *ox, *ox, i, j, sizes[idx]);
                                 }
                             }
                         }
@@ -294,7 +345,10 @@ void checkasm_check_hevc_qpel_bi_w(void)
     report("qpel_bi_w");
 }
 
-void checkasm_check_hevc_epel(void)
+#undef SRC_EXTRA
+#define SRC_EXTRA 0
+
+static void checkasm_check_hevc_epel(void)
 {
     LOCAL_ALIGNED_32(uint8_t, buf0, [BUF_SIZE]);
     LOCAL_ALIGNED_32(uint8_t, buf1, [BUF_SIZE]);
@@ -302,16 +356,16 @@ void checkasm_check_hevc_epel(void)
     LOCAL_ALIGNED_32(uint8_t, dst1, [BUF_SIZE]);
 
     HEVCDSPContext h;
-    int size, bit_depth, i, j, row;
-    declare_func_emms(AV_CPU_FLAG_MMX | AV_CPU_FLAG_MMXEXT, void, int16_t *dst, uint8_t *src, ptrdiff_t srcstride,
-                                                                  int height, intptr_t mx, intptr_t my, int width);
+    int idx, bit_depth, i, j;
+    declare_func(void, int16_t *dst, const uint8_t *src, ptrdiff_t srcstride,
+                 int height, intptr_t mx, intptr_t my, int width);
 
     for (bit_depth = 8; bit_depth <= 12; bit_depth++) {
         ff_hevc_dsp_init(&h, bit_depth);
 
         for (i = 0; i < 2; i++) {
             for (j = 0; j < 2; j++) {
-                for (size = 1; size < 10; size++) {
+                for (idx = 1; idx < FF_ARRAY_ELEMS(sizes); idx++) {
                     const char *type;
                     switch ((j << 1) | i) {
                     case 0: type = "pel_pixels"; break; // 0 0
@@ -320,16 +374,17 @@ void checkasm_check_hevc_epel(void)
                     case 3: type = "epel_hv"; break; // 1 1
                     }
 
-                    if (check_func(h.put_hevc_epel[size][j][i], "put_hevc_%s%d_%d", type, sizes[size], bit_depth)) {
+                    if (check_func(h.put_hevc_epel[idx][j][i],
+                                   "put_hevc_%s%d_%d", type, sizes[idx], bit_depth)) {
                         int16_t *dstw0 = (int16_t *) dst0, *dstw1 = (int16_t *) dst1;
                         randomize_buffers();
-                        call_ref(dstw0, src0, sizes[size] * SIZEOF_PIXEL, sizes[size], i, j, sizes[size]);
-                        call_new(dstw1, src1, sizes[size] * SIZEOF_PIXEL, sizes[size], i, j, sizes[size]);
-                        for (row = 0; row < size[sizes]; row++) {
-                            if (memcmp(dstw0 + row * MAX_PB_SIZE, dstw1 + row * MAX_PB_SIZE, sizes[size] * SIZEOF_PIXEL))
-                                fail();
-                        }
-                        bench_new(dstw1, src1, sizes[size] * SIZEOF_PIXEL, sizes[size], i, j, sizes[size]);
+                        randomize_buffers_dst();
+                        call_ref(dstw0, src0, sizes[idx] * SIZEOF_PIXEL, sizes[idx], i, j, sizes[idx]);
+                        call_new(dstw1, src1, sizes[idx] * SIZEOF_PIXEL, sizes[idx], i, j, sizes[idx]);
+                        checkasm_check(int16_t, dstw0, MAX_PB_SIZE * sizeof(int16_t),
+                                                dstw1, MAX_PB_SIZE * sizeof(int16_t),
+                                                sizes[idx], sizes[idx], "dst");
+                        bench_new(dstw1, src1, sizes[idx] * SIZEOF_PIXEL, sizes[idx], i, j, sizes[idx]);
                     }
                 }
             }
@@ -338,24 +393,24 @@ void checkasm_check_hevc_epel(void)
     report("epel");
 }
 
-void checkasm_check_hevc_epel_uni(void)
+static void checkasm_check_hevc_epel_uni(void)
 {
     LOCAL_ALIGNED_32(uint8_t, buf0, [BUF_SIZE]);
     LOCAL_ALIGNED_32(uint8_t, buf1, [BUF_SIZE]);
-    LOCAL_ALIGNED_32(uint8_t, dst0, [BUF_SIZE]);
-    LOCAL_ALIGNED_32(uint8_t, dst1, [BUF_SIZE]);
+    PIXEL_RECT(dst0, 64, 64);
+    PIXEL_RECT(dst1, 64, 64);
 
     HEVCDSPContext h;
-    int size, bit_depth, i, j;
-    declare_func_emms(AV_CPU_FLAG_MMX | AV_CPU_FLAG_MMXEXT, void, uint8_t *dst, ptrdiff_t dststride, uint8_t *src, ptrdiff_t srcstride,
-                                                                  int height, intptr_t mx, intptr_t my, int width);
+    int idx, bit_depth, i, j;
+    declare_func(void, uint8_t *dst, ptrdiff_t dststride, const uint8_t *src, ptrdiff_t srcstride,
+                 int height, intptr_t mx, intptr_t my, int width);
 
     for (bit_depth = 8; bit_depth <= 12; bit_depth++) {
         ff_hevc_dsp_init(&h, bit_depth);
 
         for (i = 0; i < 2; i++) {
             for (j = 0; j < 2; j++) {
-                for (size = 1; size < 10; size++) {
+                for (idx = 1; idx < FF_ARRAY_ELEMS(sizes); idx++) {
                     const char *type;
                     switch ((j << 1) | i) {
                     case 0: type = "pel_uni_pixels"; break; // 0 0
@@ -364,13 +419,23 @@ void checkasm_check_hevc_epel_uni(void)
                     case 3: type = "epel_uni_hv"; break; // 1 1
                     }
 
-                    if (check_func(h.put_hevc_epel_uni[size][j][i], "put_hevc_%s%d_%d", type, sizes[size], bit_depth)) {
+                    if (check_func(h.put_hevc_epel_uni[idx][j][i],
+                                   "put_hevc_%s%d_%d", type, sizes[idx], bit_depth)) {
                         randomize_buffers();
-                        call_ref(dst0, sizes[size] * SIZEOF_PIXEL, src0, sizes[size] * SIZEOF_PIXEL, sizes[size], i, j, sizes[size]);
-                        call_new(dst1, sizes[size] * SIZEOF_PIXEL, src1, sizes[size] * SIZEOF_PIXEL, sizes[size], i, j, sizes[size]);
-                        if (memcmp(dst0, dst1, sizes[size] * sizes[size] * SIZEOF_PIXEL))
-                            fail();
-                        bench_new(dst1, sizes[size] * SIZEOF_PIXEL, src1, sizes[size] * SIZEOF_PIXEL, sizes[size], i, j, sizes[size]);
+                        CLEAR_PIXEL_RECT(dst0);
+                        CLEAR_PIXEL_RECT(dst1);
+                        call_ref(dst0, dst0_stride,
+                                 src0, sizes[idx] * SIZEOF_PIXEL,
+                                 sizes[idx], i, j, sizes[idx]);
+                        call_new(dst1, dst1_stride,
+                                 src1, sizes[idx] * SIZEOF_PIXEL,
+                                 sizes[idx], i, j, sizes[idx]);
+                        checkasm_check_pixel_padded(dst0, dst0_stride,
+                                                    dst1, dst1_stride,
+                                                    sizes[idx], sizes[idx], "dst");
+                        bench_new(dst1, dst1_stride,
+                                  src1, sizes[idx] * SIZEOF_PIXEL,
+                                  sizes[idx], i, j, sizes[idx]);
                     }
                 }
             }
@@ -379,25 +444,25 @@ void checkasm_check_hevc_epel_uni(void)
     report("epel_uni");
 }
 
-void checkasm_check_hevc_epel_uni_w(void)
+static void checkasm_check_hevc_epel_uni_w(void)
 {
     LOCAL_ALIGNED_32(uint8_t, buf0, [BUF_SIZE]);
     LOCAL_ALIGNED_32(uint8_t, buf1, [BUF_SIZE]);
-    LOCAL_ALIGNED_32(uint8_t, dst0, [BUF_SIZE]);
-    LOCAL_ALIGNED_32(uint8_t, dst1, [BUF_SIZE]);
+    PIXEL_RECT(dst0, 64, 64);
+    PIXEL_RECT(dst1, 64, 64);
 
     HEVCDSPContext h;
-    int size, bit_depth, i, j;
+    int idx, bit_depth, i, j;
     const int *denom, *wx, *ox;
-    declare_func_emms(AV_CPU_FLAG_MMX | AV_CPU_FLAG_MMXEXT, void, uint8_t *dst, ptrdiff_t dststride, uint8_t *src, ptrdiff_t srcstride,
-                                                                  int height, int denom, int wx, int ox, intptr_t mx, intptr_t my, int width);
+    declare_func(void, uint8_t *dst, ptrdiff_t dststride, const uint8_t *src, ptrdiff_t srcstride,
+                 int height, int denom, int wx, int ox, intptr_t mx, intptr_t my, int width);
 
     for (bit_depth = 8; bit_depth <= 12; bit_depth++) {
         ff_hevc_dsp_init(&h, bit_depth);
 
         for (i = 0; i < 2; i++) {
             for (j = 0; j < 2; j++) {
-                for (size = 1; size < 10; size++) {
+                for (idx = 1; idx < FF_ARRAY_ELEMS(sizes); idx++) {
                     const char *type;
                     switch ((j << 1) | i) {
                     case 0: type = "pel_uni_w_pixels"; break; // 0 0
@@ -406,16 +471,26 @@ void checkasm_check_hevc_epel_uni_w(void)
                     case 3: type = "epel_uni_w_hv"; break; // 1 1
                     }
 
-                    if (check_func(h.put_hevc_epel_uni_w[size][j][i], "put_hevc_%s%d_%d", type, sizes[size], bit_depth)) {
+                    if (check_func(h.put_hevc_epel_uni_w[idx][j][i],
+                                   "put_hevc_%s%d_%d", type, sizes[idx], bit_depth)) {
                         for (denom = denoms; *denom >= 0; denom++) {
                             for (wx = weights; *wx >= 0; wx++) {
                                 for (ox = offsets; *ox >= 0; ox++) {
                                     randomize_buffers();
-                                    call_ref(dst0, sizes[size] * SIZEOF_PIXEL, src0, sizes[size] * SIZEOF_PIXEL, sizes[size], *denom, *wx, *ox, i, j, sizes[size]);
-                                    call_new(dst1, sizes[size] * SIZEOF_PIXEL, src1, sizes[size] * SIZEOF_PIXEL, sizes[size], *denom, *wx, *ox, i, j, sizes[size]);
-                                    if (memcmp(dst0, dst1, sizes[size] * sizes[size] * SIZEOF_PIXEL))
-                                        fail();
-                                    bench_new(dst1, sizes[size] * SIZEOF_PIXEL, src1, sizes[size] * SIZEOF_PIXEL, sizes[size], *denom, *wx, *ox, i, j, sizes[size]);
+                                    CLEAR_PIXEL_RECT(dst0);
+                                    CLEAR_PIXEL_RECT(dst1);
+                                    call_ref(dst0, dst0_stride,
+                                             src0, sizes[idx] * SIZEOF_PIXEL,
+                                             sizes[idx], *denom, *wx, *ox, i, j, sizes[idx]);
+                                    call_new(dst1, dst1_stride,
+                                             src1, sizes[idx] * SIZEOF_PIXEL,
+                                             sizes[idx], *denom, *wx, *ox, i, j, sizes[idx]);
+                                    checkasm_check_pixel_padded(dst0, dst0_stride,
+                                                                dst1, dst1_stride,
+                                                                sizes[idx], sizes[idx], "dst");
+                                    bench_new(dst1, dst1_stride,
+                                              src1, sizes[idx] * SIZEOF_PIXEL,
+                                              sizes[idx], *denom, *wx, *ox, i, j, sizes[idx]);
                                 }
                             }
                         }
@@ -427,27 +502,27 @@ void checkasm_check_hevc_epel_uni_w(void)
     report("epel_uni_w");
 }
 
-void checkasm_check_hevc_epel_bi(void)
+static void checkasm_check_hevc_epel_bi(void)
 {
     LOCAL_ALIGNED_32(uint8_t, buf0, [BUF_SIZE]);
     LOCAL_ALIGNED_32(uint8_t, buf1, [BUF_SIZE]);
-    LOCAL_ALIGNED_32(uint8_t, dst0, [BUF_SIZE]);
-    LOCAL_ALIGNED_32(uint8_t, dst1, [BUF_SIZE]);
+    PIXEL_RECT(dst0, 64, 64);
+    PIXEL_RECT(dst1, 64, 64);
     LOCAL_ALIGNED_32(int16_t, ref0, [BUF_SIZE]);
     LOCAL_ALIGNED_32(int16_t, ref1, [BUF_SIZE]);
 
     HEVCDSPContext h;
-    int size, bit_depth, i, j;
-    declare_func_emms(AV_CPU_FLAG_MMX | AV_CPU_FLAG_MMXEXT, void, uint8_t *dst, ptrdiff_t dststride, uint8_t *src, ptrdiff_t srcstride,
-                                                                  int16_t *src2,
-                                                                  int height, intptr_t mx, intptr_t my, int width);
+    int idx, bit_depth, i, j;
+    declare_func(void, uint8_t *dst, ptrdiff_t dststride, const uint8_t *src, ptrdiff_t srcstride,
+                 const int16_t *src2,
+                 int height, intptr_t mx, intptr_t my, int width);
 
     for (bit_depth = 8; bit_depth <= 12; bit_depth++) {
         ff_hevc_dsp_init(&h, bit_depth);
 
         for (i = 0; i < 2; i++) {
             for (j = 0; j < 2; j++) {
-                for (size = 1; size < 10; size++) {
+                for (idx = 1; idx < FF_ARRAY_ELEMS(sizes); idx++) {
                     const char *type;
                     switch ((j << 1) | i) {
                     case 0: type = "pel_bi_pixels"; break; // 0 0
@@ -456,13 +531,23 @@ void checkasm_check_hevc_epel_bi(void)
                     case 3: type = "epel_bi_hv"; break; // 1 1
                     }
 
-                    if (check_func(h.put_hevc_epel_bi[size][j][i], "put_hevc_%s%d_%d", type, sizes[size], bit_depth)) {
+                    if (check_func(h.put_hevc_epel_bi[idx][j][i],
+                                   "put_hevc_%s%d_%d", type, sizes[idx], bit_depth)) {
                         randomize_buffers_ref();
-                        call_ref(dst0, sizes[size] * SIZEOF_PIXEL, src0, sizes[size] * SIZEOF_PIXEL, ref0, sizes[size], i, j, sizes[size]);
-                        call_new(dst1, sizes[size] * SIZEOF_PIXEL, src1, sizes[size] * SIZEOF_PIXEL, ref1, sizes[size], i, j, sizes[size]);
-                        if (memcmp(dst0, dst1, sizes[size] * sizes[size] * SIZEOF_PIXEL))
-                            fail();
-                        bench_new(dst1, sizes[size] * SIZEOF_PIXEL, src1, sizes[size] * SIZEOF_PIXEL, ref1, sizes[size], i, j, sizes[size]);
+                        CLEAR_PIXEL_RECT(dst0);
+                        CLEAR_PIXEL_RECT(dst1);
+                        call_ref(dst0, dst0_stride,
+                                 src0, sizes[idx] * SIZEOF_PIXEL,
+                                 ref0, sizes[idx], i, j, sizes[idx]);
+                        call_new(dst1, dst1_stride,
+                                 src1, sizes[idx] * SIZEOF_PIXEL,
+                                 ref1, sizes[idx], i, j, sizes[idx]);
+                        checkasm_check_pixel_padded(dst0, dst0_stride,
+                                                    dst1, dst1_stride,
+                                                    sizes[idx], sizes[idx], "dst");
+                        bench_new(dst1, dst1_stride,
+                                  src1, sizes[idx] * SIZEOF_PIXEL,
+                                  ref1, sizes[idx], i, j, sizes[idx]);
                     }
                 }
             }
@@ -471,29 +556,29 @@ void checkasm_check_hevc_epel_bi(void)
     report("epel_bi");
 }
 
-void checkasm_check_hevc_epel_bi_w(void)
+static void checkasm_check_hevc_epel_bi_w(void)
 {
     LOCAL_ALIGNED_32(uint8_t, buf0, [BUF_SIZE]);
     LOCAL_ALIGNED_32(uint8_t, buf1, [BUF_SIZE]);
-    LOCAL_ALIGNED_32(uint8_t, dst0, [BUF_SIZE]);
-    LOCAL_ALIGNED_32(uint8_t, dst1, [BUF_SIZE]);
+    PIXEL_RECT(dst0, 64, 64);
+    PIXEL_RECT(dst1, 64, 64);
     LOCAL_ALIGNED_32(int16_t, ref0, [BUF_SIZE]);
     LOCAL_ALIGNED_32(int16_t, ref1, [BUF_SIZE]);
 
     HEVCDSPContext h;
-    int size, bit_depth, i, j;
+    int idx, bit_depth, i, j;
     const int *denom, *wx, *ox;
-    declare_func_emms(AV_CPU_FLAG_MMX | AV_CPU_FLAG_MMXEXT, void, uint8_t *dst, ptrdiff_t dststride, uint8_t *src, ptrdiff_t srcstride,
-                                                                  int16_t *src2,
-                                                                  int height, int denom, int wx0, int wx1,
-                                                                  int ox0, int ox1, intptr_t mx, intptr_t my, int width);
+    declare_func(void, uint8_t *dst, ptrdiff_t dststride, const uint8_t *src, ptrdiff_t srcstride,
+                 const int16_t *src2,
+                 int height, int denom, int wx0, int wx1,
+                 int ox0, int ox1, intptr_t mx, intptr_t my, int width);
 
     for (bit_depth = 8; bit_depth <= 12; bit_depth++) {
         ff_hevc_dsp_init(&h, bit_depth);
 
         for (i = 0; i < 2; i++) {
             for (j = 0; j < 2; j++) {
-                for (size = 1; size < 10; size++) {
+                for (idx = 1; idx < FF_ARRAY_ELEMS(sizes); idx++) {
                     const char *type;
                     switch ((j << 1) | i) {
                     case 0: type = "pel_bi_w_pixels"; break; // 0 0
@@ -502,16 +587,26 @@ void checkasm_check_hevc_epel_bi_w(void)
                     case 3: type = "epel_bi_w_hv"; break; // 1 1
                     }
 
-                    if (check_func(h.put_hevc_epel_bi_w[size][j][i], "put_hevc_%s%d_%d", type, sizes[size], bit_depth)) {
+                    if (check_func(h.put_hevc_epel_bi_w[idx][j][i],
+                                   "put_hevc_%s%d_%d", type, sizes[idx], bit_depth)) {
                         for (denom = denoms; *denom >= 0; denom++) {
                             for (wx = weights; *wx >= 0; wx++) {
                                 for (ox = offsets; *ox >= 0; ox++) {
                                     randomize_buffers_ref();
-                                    call_ref(dst0, sizes[size] * SIZEOF_PIXEL, src0, sizes[size] * SIZEOF_PIXEL, ref0, sizes[size], *denom, *wx, *wx, *ox, *ox, i, j, sizes[size]);
-                                    call_new(dst1, sizes[size] * SIZEOF_PIXEL, src1, sizes[size] * SIZEOF_PIXEL, ref1, sizes[size], *denom, *wx, *wx, *ox, *ox, i, j, sizes[size]);
-                                    if (memcmp(dst0, dst1, sizes[size] * sizes[size] * SIZEOF_PIXEL))
-                                        fail();
-                                    bench_new(dst1, sizes[size] * SIZEOF_PIXEL, src1, sizes[size] * SIZEOF_PIXEL, ref1, sizes[size], *denom, *wx, *wx, *ox, *ox, i, j, sizes[size]);
+                                    CLEAR_PIXEL_RECT(dst0);
+                                    CLEAR_PIXEL_RECT(dst1);
+                                    call_ref(dst0, dst0_stride,
+                                             src0, sizes[idx] * SIZEOF_PIXEL,
+                                             ref0, sizes[idx], *denom, *wx, *wx, *ox, *ox, i, j, sizes[idx]);
+                                    call_new(dst1, dst1_stride,
+                                             src1, sizes[idx] * SIZEOF_PIXEL,
+                                             ref1, sizes[idx], *denom, *wx, *wx, *ox, *ox, i, j, sizes[idx]);
+                                    checkasm_check_pixel_padded(dst0, dst0_stride,
+                                                                dst1, dst1_stride,
+                                                                sizes[idx], sizes[idx], "dst");
+                                    bench_new(dst1, dst1_stride,
+                                              src1, sizes[idx] * SIZEOF_PIXEL,
+                                              ref1, sizes[idx], *denom, *wx, *wx, *ox, *ox, i, j, sizes[idx]);
                                 }
                             }
                         }
@@ -521,4 +616,18 @@ void checkasm_check_hevc_epel_bi_w(void)
         }
     }
     report("epel_bi_w");
+}
+
+void checkasm_check_hevc_pel(void)
+{
+    checkasm_check_hevc_qpel();
+    checkasm_check_hevc_qpel_uni();
+    checkasm_check_hevc_qpel_uni_w();
+    checkasm_check_hevc_qpel_bi();
+    checkasm_check_hevc_qpel_bi_w();
+    checkasm_check_hevc_epel();
+    checkasm_check_hevc_epel_uni();
+    checkasm_check_hevc_epel_uni_w();
+    checkasm_check_hevc_epel_bi();
+    checkasm_check_hevc_epel_bi_w();
 }
