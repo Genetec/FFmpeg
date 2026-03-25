@@ -63,7 +63,7 @@ stages:
                     throw "The Version of the FFMPEG artifacts parameter must be provided when triggering this pipeline manually from a non-release branch."
                   }
 
-                  $ffmpegVersion = ($(fullBranchName) -split '/')[-1]
+                  $ffmpegVersion = ("$(fullBranchName)" -split '/')[-1]
                   $ffmpegVersion = $ffmpegVersion.Substring(0, [Math]::Min($SEMVER2_MAX_LENGTH, $ffmpegVersion.Length))
                   
                   $buildNumber = "$(Build.BuildNumber)"
