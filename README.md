@@ -18,7 +18,7 @@ Checkout the tag/version you want to build :
 
 3. Create a branch for the Genetec fork of that version :
 ```bash
-  git switch -c release/genetec/<version>
+  git switch -c user/<your-user>/release/genetec/<version>
 ```
 
 4. Apply the following patches from this repo:
@@ -63,16 +63,24 @@ Checkout the tag/version you want to build :
 
 7. Push the branch to this repository :
 ```bash
-  git push --set-upstream origin release/genetec/<version>
+  git push --set-upstream origin user/<your-user>/release/genetec/<version>
 ```
 
-8. The push will trigger a compilation pipeline that can be found [here](https://dev.azure.com/GenetecCentral/InnerSource/_build?pipelineNameFilter=Video.Ffmpeg)
+8. Create a release branch from the Azure DevOps UI under _Repos_ > _Create Release Branch_. (See https://genetec.atlassian.net/wiki/spaces/GDevOps/pages/1002045802/Create+Release+Branch for justification)
 
-9. Once the compilation pipeline completes, the x64 and x86 FFMPEG binaries will have been uploaded to the CommonFeed of the organisation :
+    8.1 Select this repo, _master_ as the source branch, the latest commit and enter _release/genetec/<version>_ for the target branch name
+
+    8.2 Click on _Create Branch_ and wait a few minutes for the branch to be created
+
+9. Create a PR to the newly created release branch. Get an approval and merge.
+
+10. The merge will trigger a compilation pipeline that can be found [here](https://dev.azure.com/GenetecCentral/InnerSource/_build?pipelineNameFilter=Video.Ffmpeg)
+
+11. Once the compilation pipeline completes, the x64 and x86 FFMPEG binaries will have been uploaded to the CommonFeed of the organisation :
   - [ffmpeg-x64](https://dev.azure.com/GenetecCentral/InnerSource/_artifacts/feed/CommonFeed/UPack/ffmpeg-x64/overview/8.0.0-testparallel-0)
   - [ffmpeg-x86](https://dev.azure.com/GenetecCentral/InnerSource/_artifacts/feed/CommonFeed/UPack/ffmpeg-x86/overview/8.0.0-testparallel-0)
 
-10. If you want to generate new nuget packages for AvCodec.Native and AvCodec, follow the instructions in the [README of the Genetec.AvCodec](https://dev.azure.com/GenetecCentral/InnerSource/_git/Genetec.AvCodec.Generator)
+12. If you want to generate new nuget packages for AvCodec.Native and AvCodec, follow the instructions in the [README of the Genetec.AvCodec](https://dev.azure.com/GenetecCentral/InnerSource/_git/Genetec.AvCodec.Generator)
 
 
 FFmpeg README
