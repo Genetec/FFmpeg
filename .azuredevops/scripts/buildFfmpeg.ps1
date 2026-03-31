@@ -15,7 +15,7 @@ function ConvertWindowsToUnixFullPath {
 # Resolve architecture-dependent variables
 $buildDir = if ($Arch -eq 'x86') { "build32" } else { "build64" }
 $configureArchFlag = if ($Arch -eq 'x86') { $Arch } else { "x86_64" }
-$configureOsFlag = if ($Arch -eq 'win32') { $Arch } else { "win64" }
+$configureOsFlag = if ($Arch -eq 'x86') { "win32" } else { "win64" }
 
 # Checkout current release branch
 Set-Location $GenetecFfmpegForkLocalRepoPath
