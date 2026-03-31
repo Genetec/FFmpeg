@@ -21,10 +21,18 @@ variables:
   value: '$(toolsDir)\build64'
 - name: dav1dx86BuildOutput
   value: '$(toolsDir)\build32'
+- name: dav1dLinuxBuildOutput
+  value: '$(Agent.TempDirectory)/dav1d-buildlinux'
 - name: ffmpegx64BuildOutput
   value: '$(toolsDir)\ffmpeg\build64'
 - name: ffmpegx86BuildOutput
   value: '$(toolsDir)\ffmpeg\build32'
+- name: ffmpegLinuxBuildOutput
+  value: '$(Agent.TempDirectory)/ffmpeg-buildlinux'
+- name: dav1dLinuxPackageName
+  value: 'dav1d-linux-gnu'
+- name: ffmpegLinuxPackageName
+  value: 'ffmpeg-linux-gnu'
 
 parameters:
   - name: dav1dVersion
@@ -111,11 +119,13 @@ stages:
 
   
   - stage: CompileDav1d
-    displayName: "Compile dav1d (parallel x64/x86)"
+    displayName: "Compile dav1d (parallel x64/x86/Linux)"
     dependsOn: CheckVersions
     jobs:
-      - job: CompileDav1d
-        displayName: "Compile dav1d"
+      - job: CompileDav1dWindows
+        displayName: "Compile dav1d (Windows)"
+        pool:
+          vmImage: 'windows-latest'
         variables:
           dav1dVersion: $[ stageDependencies.CheckVersions.CheckVersionsJob.outputs['getDav1dVersion.dav1dVersion'] ]
         strategy:
@@ -174,14 +184,66 @@ stages:
               versionPublish: '$(dav1dVersion)'
               packagePublishDescription: '$(PackageName) binaries'
 
+      - job: CompileDav1dLinux
+        displayName: "Compile dav1d (Linux)"
+        pool:
+          vmImage: 'ubuntu-latest'
+        variables:
+          dav1dVersion: $[ stageDependencies.CheckVersions.CheckVersionsJob.outputs['getDav1dVersion.dav1dVersion'] ]
+        steps:
+          - template: steps/universal-check-download.yml@sharedTemplates
+            parameters:
+              packageName: '$(dav1dLinuxPackageName)'
+              packageVersion: '$(dav1dVersion)'
+              existVariableName: 'artifact-exists'
+
+          - task: Bash@3
+            displayName: "Install build tools"
+            condition: ne(variables['artifact-exists'], 'true')
+            inputs:
+              targetType: 'inline'
+              script: |
+                sudo apt-get update -qq
+                sudo apt-get install -y --no-install-recommends \
+                  meson ninja-build nasm pkg-config
+
+          - checkout: self
+            condition: ne(variables['artifact-exists'], 'true')
+
+          - task: Bash@3
+            displayName: "Build dav1d Linux"
+            condition: ne(variables['artifact-exists'], 'true')
+            inputs:
+              targetType: 'filePath'
+              filePath: '$(Build.SourcesDirectory)/.azuredevops/scripts/buildDav1d.sh'
+              arguments: >-
+                "$(dav1dLinuxBuildOutput)"
+                "$(dav1dRepo)"
+                "$(Agent.TempDirectory)/dav1d"
+                "$(dav1dVersion)"
+
+          - task: UniversalPackages@0
+            displayName: "Publish $(dav1dLinuxPackageName) to feeds"
+            condition: and(succeeded(), ne(variables['artifact-exists'], 'true'))
+            inputs:
+              command: publish
+              publishDirectory: '$(dav1dLinuxBuildOutput)'
+              vstsFeedPublish: 'CommonFeed'
+              vstsFeedPackagePublish: '$(dav1dLinuxPackageName)'
+              versionOption: 'custom'
+              versionPublish: '$(dav1dVersion)'
+              packagePublishDescription: '$(dav1dLinuxPackageName) binaries'
+
   - stage: CompileFFMPEG
-    displayName: "Compile FFMPEG (parallel x64/x86)"
+    displayName: "Compile FFMPEG (parallel x64/x86/Linux)"
     dependsOn:
       - CheckVersions
       - CompileDav1d
     jobs:
-      - job: CompileFFMPEG
-        displayName: "Compile FFMPEG"
+      - job: CompileFFMPEGWindows
+        displayName: "Compile FFMPEG (Windows)"
+        pool:
+          vmImage: 'windows-latest'
         variables:
           dav1dVersion: $[ stageDependencies.CheckVersions.CheckVersionsJob.outputs['getDav1dVersion.dav1dVersion'] ]
           ffmpegBinariesVersion: $[ stageDependencies.CheckVersions.CheckVersionsJob.outputs['setFfmpegBinVersion.ffmpegBinariesVersion'] ]
@@ -257,4 +319,68 @@ stages:
               versionOption: 'custom'
               versionPublish: '$(ffmpegBinariesVersion)'
               packagePublishDescription: 'FFMPEG $(Arch) headers + libs + dlls + pdbs'
-                
+
+      - job: CompileFFMPEGLinux
+        displayName: "Compile FFMPEG (Linux)"
+        pool:
+          vmImage: 'ubuntu-latest'
+        variables:
+          dav1dVersion: $[ stageDependencies.CheckVersions.CheckVersionsJob.outputs['getDav1dVersion.dav1dVersion'] ]
+          ffmpegBinariesVersion: $[ stageDependencies.CheckVersions.CheckVersionsJob.outputs['setFfmpegBinVersion.ffmpegBinariesVersion'] ]
+        steps:
+          - template: steps/universal-check-download.yml@sharedTemplates
+            parameters:
+              packageName: '$(ffmpegLinuxPackageName)'
+              packageVersion: '$(ffmpegBinariesVersion)'
+              existVariableName: 'ffmpeg-exists'
+
+          - template: steps/universal-check-download.yml@sharedTemplates
+            parameters:
+              packageName: '$(dav1dLinuxPackageName)'
+              packageVersion: '$(dav1dVersion)'
+              downloadDirectory: '$(dav1dLinuxBuildOutput)'
+              restoreVariableName: 'dav1d-restored'
+
+          - task: Bash@3
+            displayName: "Install build tools"
+            condition: >
+              and(
+                ne(variables['ffmpeg-exists'], 'true'),
+                eq(variables['dav1d-restored'], 'true')
+              )
+            inputs:
+              targetType: 'inline'
+              script: |
+                sudo apt-get update -qq
+                sudo apt-get install -y --no-install-recommends \
+                  make nasm yasm pkg-config
+
+          - checkout: self
+            condition: ne(variables['ffmpeg-exists'], 'true')
+
+          - task: Bash@3
+            displayName: "Build ffmpeg Linux"
+            condition: >
+              and(
+                ne(variables['ffmpeg-exists'], 'true'),
+                eq(variables['dav1d-restored'], 'true')
+              )
+            inputs:
+              targetType: 'filePath'
+              filePath: '$(Build.SourcesDirectory)/.azuredevops/scripts/buildFfmpeg.sh'
+              arguments: >-
+                "$(Build.SourcesDirectory)"
+                "$(ffmpegLinuxBuildOutput)"
+                "$(dav1dLinuxBuildOutput)"
+
+          - task: UniversalPackages@0
+            displayName: "Publish $(ffmpegLinuxPackageName) to feeds"
+            condition: and(succeeded(), ne(variables['ffmpeg-exists'], 'true'))
+            inputs:
+              command: publish
+              publishDirectory: '$(ffmpegLinuxBuildOutput)'
+              vstsFeedPublish: 'CommonFeed'
+              vstsFeedPackagePublish: '$(ffmpegLinuxPackageName)'
+              versionOption: 'custom'
+              versionPublish: '$(ffmpegBinariesVersion)'
+              packagePublishDescription: 'FFMPEG Linux x86_64 headers + libs + SOs'
