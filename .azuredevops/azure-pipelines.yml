@@ -13,6 +13,16 @@ variables:
   value: $[ replace(variables['Build.SourceBranch'], 'refs/heads/', '') ]
 - name: toolsDir
   value: 'C:\tools'
+
+- name: ffmpegx64BuildOutput
+  value: '$(toolsDir)\ffmpeg\build64'
+- name: ffmpegx86BuildOutput
+  value: '$(toolsDir)\ffmpeg\build32'
+- name: ffmpegLinuxBuildOutput
+  value: '$(Agent.TempDirectory)/ffmpeg-buildlinux'
+- name: ffmpegLinuxPackageName
+  value: 'ffmpeg-linux-gnu'
+
 - name: dav1dRepo
   value: 'https://code.videolan.org/videolan/dav1d.git'
 - name: dav1dLocalRepoPath
@@ -23,20 +33,29 @@ variables:
   value: '$(toolsDir)\build32'
 - name: dav1dLinuxBuildOutput
   value: '$(Agent.TempDirectory)/dav1d-buildlinux'
-- name: ffmpegx64BuildOutput
-  value: '$(toolsDir)\ffmpeg\build64'
-- name: ffmpegx86BuildOutput
-  value: '$(toolsDir)\ffmpeg\build32'
-- name: ffmpegLinuxBuildOutput
-  value: '$(Agent.TempDirectory)/ffmpeg-buildlinux'
 - name: dav1dLinuxPackageName
   value: 'dav1d-linux-gnu'
-- name: ffmpegLinuxPackageName
-  value: 'ffmpeg-linux-gnu'
+
+- name: opusRepo
+  value: 'https://gitlab.xiph.org/xiph/opus.git'
+- name: opusLocalRepoPath
+  value: 'C:\opus'
+- name: opusx64BuildOutput
+  value: '$(toolsDir)\build64'
+- name: opusx86BuildOutput
+  value: '$(toolsDir)\build32'
+- name: opusLinuxBuildOutput
+  value: '$(Agent.TempDirectory)/opus-buildlinux'
+- name: opusLinuxPackageName
+  value: 'opus-linux-gnu'
 
 parameters:
   - name: dav1dVersion
     displayName: Version of the dav1d library used for compiling FFMPEG
+    type: string
+    default: "latest"
+  - name: opusVersion
+    displayName: Version of the Opus library used for compiling FFMPEG (or specific artifact feed version)
     type: string
     default: "latest"
   - name: ffmpegForkBinariesVersion
@@ -52,7 +71,7 @@ resources:
 
 stages:
   - stage: CheckVersions
-    displayName: "Determine dav1d and FFMPEG versions"
+    displayName: "Determine FFMPEG and libraries versions"
     jobs:
       - job: CheckVersionsJob
         steps:
@@ -117,6 +136,38 @@ stages:
                 Write-Host "Detected dav1d version: $version"
                 Write-Host "##vso[task.setvariable variable=dav1dVersion;isOutput=true]$version"
 
+          - task: PowerShell@2
+            displayName: "Get opus version"
+            name: getOpusVersion
+            inputs:
+              targetType: 'inline'
+              script: |
+                $version = "${{ parameters.opusVersion }}".Trim()
+
+                git clone $(opusRepo) $(opusLocalRepoPath)
+                cd $(opusLocalRepoPath)
+
+                # Opus git repo tags versions as "v1.2.3"
+                # For our artifacts version, we want to use "1.2.3" or "1.2.3-label" instead
+
+                if ($version -eq "latest") {
+                  $versionTag = git describe --tags --abbrev=0
+                  $version = $versionTag.TrimStart('v') + "-latest"
+                } else {
+                  $version = $version.TrimStart('v')
+                  $versionTag = $version -replace '-([a-z0-9]+)$', '' # remove end label
+                  $versionTag = "v" + $versionTag # git tag expected to start with "v"
+
+                  git checkout $versionTag
+                  if ($LASTEXITCODE -ne 0) {
+                    throw "git checkout failed for version '$versionTag' (exit code $LASTEXITCODE)."
+                  }
+                }
+
+                # Export it as a pipeline variable
+                Write-Host "Detected opus version: $version from tag $versionTag"
+                Write-Host "##vso[task.setvariable variable=opusVersion;isOutput=true]$version"
+                Write-Host "##vso[task.setvariable variable=opusVersionTag;isOutput=true]$versionTag"
   
   - stage: CompileDav1d
     displayName: "Compile dav1d (parallel x64/x86/Linux)"
@@ -234,11 +285,131 @@ stages:
               versionPublish: '$(dav1dVersion)'
               packagePublishDescription: '$(dav1dLinuxPackageName) binaries'
 
+  - stage: CompileOpus
+    displayName: "Compile opus (parallel x64/x86/Linux)"
+    dependsOn: CheckVersions
+    jobs:
+      - job: CompileOpusWindows
+        displayName: "Compile opus (Windows)"
+        pool:
+          vmImage: 'windows-latest'
+        variables:
+          opusVersion: $[ stageDependencies.CheckVersions.CheckVersionsJob.outputs['getOpusVersion.opusVersion'] ]
+          opusVersionTag: $[ stageDependencies.CheckVersions.CheckVersionsJob.outputs['getOpusVersion.opusVersionTag'] ]
+        strategy:
+          matrix:
+            x64:
+              Arch: 'x64'
+              PackageName: 'opus-x64'
+              BuildOut: '$(opusx64BuildOutput)'
+            x86:
+              Arch: 'x86'
+              PackageName: 'opus-x86'
+              BuildOut: '$(opusx86BuildOutput)'
+          maxParallel: 2
+        steps:
+          - template: steps/universal-check-download.yml@sharedTemplates
+            parameters:
+              packageName: '$(PackageName)'
+              packageVersion: '$(opusVersion)'
+              existVariableName: 'artifact-exists'
+
+          - task: PowerShell@2
+            displayName: "Install build tools"
+            condition: ne(variables['artifact-exists'], 'true')
+            inputs:
+              targetType: 'inline'
+              script: |
+                choco install nasm meson ninja -y
+                refreshenv
+                Write-Host "##vso[task.prependpath]C:\Program Files\Meson"
+                Write-Host "##vso[task.prependpath]C:\Program Files\NASM"
+
+          - checkout: self
+            condition: ne(variables['artifact-exists'], 'true')
+
+          - task: PowerShell@2
+            displayName: "Build opus $(Arch)"
+            condition: ne(variables['artifact-exists'], 'true')
+            inputs:
+              filePath: $(Build.SourcesDirectory)/.azuredevops/scripts/buildOpus.ps1
+              arguments: >
+                -Arch $(Arch)
+                -OutputDir $(BuildOut)
+                -OpusRepo $(opusRepo)
+                -OpusLocalRepoPath $(opusLocalRepoPath)
+                -OpusVersionTag $(opusVersionTag)
+
+          - task: UniversalPackages@0
+            displayName: "Publish $(PackageName) to feeds"
+            condition: and(succeeded(), ne(variables['artifact-exists'], 'true'))
+            inputs:
+              command: publish
+              publishDirectory: '$(BuildOut)'
+              vstsFeedPublish: 'CommonFeed'
+              vstsFeedPackagePublish: '$(PackageName)'
+              versionOption: 'custom'
+              versionPublish: '$(opusVersion)'
+              packagePublishDescription: '$(PackageName) binaries'
+
+      - job: CompileOpusLinux
+        displayName: "Compile opus (Linux)"
+        pool:
+          vmImage: 'ubuntu-latest'
+        variables:
+          opusVersion: $[ stageDependencies.CheckVersions.CheckVersionsJob.outputs['getOpusVersion.opusVersion'] ]
+          opusVersionTag: $[ stageDependencies.CheckVersions.CheckVersionsJob.outputs['getOpusVersion.opusVersionTag'] ]
+        steps:
+          - template: steps/universal-check-download.yml@sharedTemplates
+            parameters:
+              packageName: '$(opusLinuxPackageName)'
+              packageVersion: '$(opusVersion)'
+              existVariableName: 'artifact-exists'
+
+          - task: Bash@3
+            displayName: "Install build tools"
+            condition: ne(variables['artifact-exists'], 'true')
+            inputs:
+              targetType: 'inline'
+              script: |
+                sudo apt-get update -qq
+                sudo apt-get install -y --no-install-recommends \
+                  meson ninja-build nasm pkg-config autoconf
+
+          - checkout: self
+            condition: ne(variables['artifact-exists'], 'true')
+
+          - task: Bash@3
+            displayName: "Build opus Linux"
+            condition: ne(variables['artifact-exists'], 'true')
+            inputs:
+              targetType: 'filePath'
+              filePath: '$(Build.SourcesDirectory)/.azuredevops/scripts/buildOpus.sh'
+              arguments: >-
+                "$(opusLinuxBuildOutput)"
+                "$(opusRepo)"
+                "$(Agent.TempDirectory)/opus"
+                "$(opusVersionTag)"
+
+          - task: UniversalPackages@0
+            displayName: "Publish $(opusLinuxPackageName) to feeds"
+            condition: and(succeeded(), ne(variables['artifact-exists'], 'true'))
+            inputs:
+              command: publish
+              publishDirectory: '$(opusLinuxBuildOutput)'
+              vstsFeedPublish: 'CommonFeed'
+              vstsFeedPackagePublish: '$(opusLinuxPackageName)'
+              versionOption: 'custom'
+              versionPublish: '$(opusVersion)'
+              packagePublishDescription: '$(opusLinuxPackageName) binaries'
+
+
   - stage: CompileFFMPEG
     displayName: "Compile FFMPEG (parallel x64/x86/Linux)"
     dependsOn:
       - CheckVersions
       - CompileDav1d
+      - CompileOpus
     jobs:
       - job: CompileFFMPEGWindows
         displayName: "Compile FFMPEG (Windows)"
@@ -246,6 +417,7 @@ stages:
           vmImage: 'windows-latest'
         variables:
           dav1dVersion: $[ stageDependencies.CheckVersions.CheckVersionsJob.outputs['getDav1dVersion.dav1dVersion'] ]
+          opusVersion: $[ stageDependencies.CheckVersions.CheckVersionsJob.outputs['getOpusVersion.opusVersion'] ]
           ffmpegBinariesVersion: $[ stageDependencies.CheckVersions.CheckVersionsJob.outputs['setFfmpegBinVersion.ffmpegBinariesVersion'] ]
         strategy:
           matrix:
@@ -253,13 +425,17 @@ stages:
               Arch: 'x64'
               FfmpegPackage: 'ffmpeg-x64'
               Dav1dPackage: 'dav1d-x64'
+              OpusPackage: 'opus-x64'
               Dav1dRestoreDir: '$(dav1dx64BuildOutput)'
+              OpusRestoreDir: '$(opusx64BuildOutput)'
               FfmpegOut: '$(ffmpegx64BuildOutput)'
             x86:
               Arch: 'x86'
               FfmpegPackage: 'ffmpeg-x86'
               Dav1dPackage: 'dav1d-x86'
+              OpusPackage: 'opus-x86'
               Dav1dRestoreDir: '$(dav1dx86BuildOutput)'
+              OpusRestoreDir: '$(opusx86BuildOutput)'
               FfmpegOut: '$(ffmpegx86BuildOutput)'
           maxParallel: 2
         steps:
@@ -276,12 +452,20 @@ stages:
               downloadDirectory: '$(Dav1dRestoreDir)'
               restoreVariableName: 'dav1d-restored'
 
+          - template: steps/universal-check-download.yml@sharedTemplates
+            parameters:
+              packageName: '$(OpusPackage)'
+              packageVersion: '$(opusVersion)'
+              downloadDirectory: '$(OpusRestoreDir)'
+              restoreVariableName: 'opus-restored'
+
           - task: PowerShell@2
             displayName: "Install build tools"
             condition: >
               and(
                 ne(variables['ffmpeg-exists'], 'true'),
-                eq(variables['dav1d-restored'], 'true')
+                eq(variables['dav1d-restored'], 'true'),
+                eq(variables['opus-restored'], 'true')
               )
             inputs:
               targetType: 'inline'
@@ -299,13 +483,16 @@ stages:
             condition: >
               and(
                 ne(variables['ffmpeg-exists'], 'true'),
-                eq(variables['dav1d-restored'], 'true')
+                eq(variables['dav1d-restored'], 'true'),
+                eq(variables['opus-restored'], 'true')
               )
             inputs:
               filePath: $(Build.SourcesDirectory)/.azuredevops/scripts/buildFfmpeg.ps1
               arguments: >
                 -Arch $(Arch)
                 -GenetecFfmpegForkLocalRepoPath $(Build.SourcesDirectory)
+                -Dav1dBuildOutputDir $(Dav1dRestoreDir)
+                -OpusBuildOutputDir $(OpusRestoreDir)
                 -OutputDir $(FfmpegOut)
 
           - task: UniversalPackages@0
@@ -326,6 +513,7 @@ stages:
           vmImage: 'ubuntu-latest'
         variables:
           dav1dVersion: $[ stageDependencies.CheckVersions.CheckVersionsJob.outputs['getDav1dVersion.dav1dVersion'] ]
+          opusVersion: $[ stageDependencies.CheckVersions.CheckVersionsJob.outputs['getOpusVersion.opusVersion'] ]
           ffmpegBinariesVersion: $[ stageDependencies.CheckVersions.CheckVersionsJob.outputs['setFfmpegBinVersion.ffmpegBinariesVersion'] ]
         steps:
           - template: steps/universal-check-download.yml@sharedTemplates
@@ -341,12 +529,20 @@ stages:
               downloadDirectory: '$(dav1dLinuxBuildOutput)'
               restoreVariableName: 'dav1d-restored'
 
+          - template: steps/universal-check-download.yml@sharedTemplates
+            parameters:
+              packageName: '$(opusLinuxPackageName)'
+              packageVersion: '$(opusVersion)'
+              downloadDirectory: '$(opusLinuxBuildOutput)'
+              restoreVariableName: 'opus-restored'
+
           - task: Bash@3
             displayName: "Install build tools"
             condition: >
               and(
                 ne(variables['ffmpeg-exists'], 'true'),
-                eq(variables['dav1d-restored'], 'true')
+                eq(variables['dav1d-restored'], 'true'),
+                eq(variables['opus-restored'], 'true')
               )
             inputs:
               targetType: 'inline'
@@ -363,7 +559,8 @@ stages:
             condition: >
               and(
                 ne(variables['ffmpeg-exists'], 'true'),
-                eq(variables['dav1d-restored'], 'true')
+                eq(variables['dav1d-restored'], 'true'),
+                eq(variables['opus-restored'], 'true')
               )
             inputs:
               targetType: 'filePath'
@@ -372,6 +569,7 @@ stages:
                 "$(Build.SourcesDirectory)"
                 "$(ffmpegLinuxBuildOutput)"
                 "$(dav1dLinuxBuildOutput)"
+                "$(opusLinuxBuildOutput)"
 
           - task: UniversalPackages@0
             displayName: "Publish $(ffmpegLinuxPackageName) to feeds"

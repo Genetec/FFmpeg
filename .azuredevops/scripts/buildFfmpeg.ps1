@@ -2,6 +2,8 @@ param(
     [ValidateSet('x64','x86')]
     [string]$Arch = 'x64',
     [string]$GenetecFfmpegForkLocalRepoPath,
+    [string]$Dav1dBuildOutputDir,
+    [string]$OpusBuildOutputDir,
     [string]$OutputDir
 )
 
@@ -13,7 +15,6 @@ function ConvertWindowsToUnixFullPath {
 }
 
 # Resolve architecture-dependent variables
-$buildDir = if ($Arch -eq 'x86') { "build32" } else { "build64" }
 $configureArchFlag = if ($Arch -eq 'x86') { $Arch } else { "x86_64" }
 $configureOsFlag = if ($Arch -eq 'x86') { "win32" } else { "win64" }
 
@@ -44,11 +45,20 @@ New-Item -ItemType Directory -Path $OutputDir -Force
 $unixFfmpegPath = ConvertWindowsToUnixFullPath -fullPath $GenetecFfmpegForkLocalRepoPath
 $unixOutputPath = ConvertWindowsToUnixFullPath -fullPath $OutputDir
 
+
+$dav1dPkgConfigPath = Join-Path $Dav1dBuildOutputDir "lib\pkgconfig"
+$unixDav1dPkgConfigPath = ConvertWindowsToUnixFullPath -fullPath $dav1dPkgConfigPath
+
+$opusPkgConfigPath = Join-Path $OpusBuildOutputDir "lib\pkgconfig"
+$unixOpusPkgConfigPath = ConvertWindowsToUnixFullPath -fullPath $opusPkgConfigPath
+
+$pkgConfigPath = $unixDav1dPkgConfigPath + ":" + $unixOpusPkgConfigPath
+
 # Run configure and make command to create FFMPEG binaries
 $cmds = @"
     cd $unixFfmpegPath
                     
-    export PKG_CONFIG_PATH=/c/tools/$buildDir/lib/pkgconfig
+    export PKG_CONFIG_PATH=$pkgConfigPath
 
     make clean
 
@@ -60,6 +70,7 @@ $cmds = @"
     --disable-static \
     --prefix=$unixOutputPath \
     --enable-libdav1d \
+    --enable-libopus \
     --extra-ldflags="/SOURCELINK:sourcelink.json" \
     --disable-mediafoundation \
     --extra-cflags="-MD"
