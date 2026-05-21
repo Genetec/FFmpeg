@@ -18,6 +18,21 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
+<<<<<<<< HEAD:libavcodec/lcevctab.h
+#ifndef AVCODEC_LCEVCTAB_H
+#define AVCODEC_LCEVCTAB_H
+
+#include <stdint.h>
+
+#include "libavutil/attributes_internal.h"
+
+EXTERN const struct FFLCEVCDim {
+    uint16_t width;
+    uint16_t height;
+} ff_lcevc_resolution_type[63];
+
+#endif /* AVCODEC_LCEVCTAB_H */
+========
 #include "config.h"
 #include "libavutil/riscv/asm.S"
 
@@ -32,3 +47,4 @@ func ff_prefetch_rv_zicbop, zicbop
         ret
 endfunc
 #endif
+>>>>>>>> n8.1.1:libavcodec/riscv/videodsp.S
