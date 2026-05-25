@@ -694,8 +694,7 @@ static int64_t find_guid(AVIOContext *pb, const uint8_t guid1[16])
     int64_t size;
 
     while (!avio_feof(pb)) {
-        if (avio_read(pb, guid, 16) != 16)
-            break;
+        avio_read(pb, guid, 16);
         size = avio_rl64(pb);
         if (size <= 24 || size > INT64_MAX - 8)
             return AVERROR_INVALIDDATA;

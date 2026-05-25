@@ -1,5 +1,5 @@
 /*
- * Copyright © 2024 Rémi Denis-Courmont.
+ * LCEVC helper functions for muxers
  *
  * This file is part of FFmpeg.
  *
@@ -18,31 +18,25 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
-#define VILL -0x8000
+#ifndef AVFORMAT_LCEVC_H
+#define AVFORMAT_LCEVC_H
 
-        .data
-ff_vtype_e8:
-ff_vtype_e8_1:
-        .half   VILL
-ff_vtype_e8_2:
-        .half   VILL
-ff_vtype_e8_4:
-        .half   VILL
-ff_vtype_e8_8:
-        .half   VILL
-ff_vtype_e8_16:
-        .half   VILL
-ff_vtype_e8_32:
-        .half   VILL
+#include <stdint.h>
+#include "avio.h"
 
-ff_vtype_e16:
-ff_vtype_e16_1:
-        .half   VILL
-ff_vtype_e16_2:
-        .half   VILL
-ff_vtype_e16_4:
-        .half   VILL
-ff_vtype_e16_8:
-        .half   VILL
-ff_vtype_e16_16:
-        .half   VILL
+typedef struct LCEVCDecoderConfigurationRecord {
+    uint8_t  profile_idc;
+    uint8_t  level_idc;
+    uint8_t  chroma_format_idc;
+    uint8_t  bit_depth_luma_minus8;
+    uint8_t  bit_depth_chroma_minus8;
+    uint32_t pic_width_in_luma_samples;
+    uint32_t pic_height_in_luma_samples;
+} LCEVCDecoderConfigurationRecord;
+
+int ff_isom_write_lvcc(AVIOContext *pb, const uint8_t *data, int len);
+
+int ff_lcvec_parse_config_record(LCEVCDecoderConfigurationRecord *lvcc,
+                                 const uint8_t *buf, int size);
+
+#endif /* AVFORMAT_LCEVC_H */
