@@ -64,22 +64,6 @@
 #define DISABLE_I8MM
 #endif
 
-#if HAVE_AS_ARCHEXT_AES_DIRECTIVE
-#define ENABLE_PMULL  .arch_extension aes
-#define DISABLE_PMULL .arch_extension noaes
-#else
-#define ENABLE_PMULL
-#define DISABLE_PMULL
-#endif
-
-#if HAVE_AS_ARCHEXT_SHA3_DIRECTIVE
-#define ENABLE_EOR3  .arch_extension sha3
-#define DISABLE_EOR3 .arch_extension nosha3
-#else
-#define ENABLE_EOR3
-#define DISABLE_EOR3
-#endif
-
 #if HAVE_AS_ARCHEXT_SVE_DIRECTIVE
 #define ENABLE_SVE  .arch_extension sve
 #define DISABLE_SVE .arch_extension nosve
@@ -121,8 +105,6 @@
 #endif
 
 DISABLE_ARM_CRC
-DISABLE_PMULL
-DISABLE_EOR3
 DISABLE_DOTPROD
 DISABLE_I8MM
 DISABLE_SVE
@@ -131,6 +113,26 @@ DISABLE_SME
 DISABLE_SME_I16I64
 DISABLE_SME2
 
+#if HAVE_SME
+.macro sme_entry
+        stp             x29, x30, [sp, #-80]!
+        mov             x29, sp
+        stp             d8, d9, [sp, #16]
+        stp             d10, d11, [sp, #32]
+        stp             d12, d13, [sp, #48]
+        stp             d14, d15, [sp, #64]
+        smstart
+.endm
+
+.macro sme_exit
+        smstop
+        ldp             d8, d9, [sp, #16]
+        ldp             d10, d11, [sp, #32]
+        ldp             d12, d13, [sp, #48]
+        ldp             d14, d15, [sp, #64]
+        ldp             x29, x30, [sp], #80
+.endm
+#endif
 
 /* Support macros for
  *   - Armv8.3-A Pointer Authentication and
@@ -336,26 +338,3 @@ ELF     .size   \name, . - \name
 
 #define x18 do_not_use_x18
 #define w18 do_not_use_w18
-
-#if HAVE_SME
-.macro sme_entry
-        AARCH64_SIGN_LINK_REGISTER
-        stp             x29, x30, [sp, #-80]!
-        mov             x29, sp
-        stp             d8,  d9,  [sp, #16]
-        stp             d10, d11, [sp, #32]
-        stp             d12, d13, [sp, #48]
-        stp             d14, d15, [sp, #64]
-        smstart
-.endm
-
-.macro sme_exit
-        smstop
-        ldp             d8,  d9,  [sp, #16]
-        ldp             d10, d11, [sp, #32]
-        ldp             d12, d13, [sp, #48]
-        ldp             d14, d15, [sp, #64]
-        ldp             x29, x30, [sp], #80
-        AARCH64_VALIDATE_LINK_REGISTER
-.endm
-#endif
