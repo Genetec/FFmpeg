@@ -38,10 +38,10 @@
 ```
 ~~IGNORE~~
 ~~Apply the following patches from this repo:~~
-  * [533aeaf3b4cdbf1c56a3e0f2307647d313030769](https://dev.azure.com/GenetecCentral/InnerSource/_git/Genetec.Video.Ffmpeg/commit/533aeaf3b4cdbf1c56a3e0f2307647d313030769) -- originally commit `328afe6508857ebe84dbb72b0afe9796be381022` from https://github.com/undelimited/ffmpeg-ha/commits/001-avabort
-  * [213508c34878fb66df1ab699b161e426c4aa83d4](https://dev.azure.com/GenetecCentral/InnerSource/_git/Genetec.Video.Ffmpeg/commit/213508c34878fb66df1ab699b161e426c4aa83d4) -- originally commit `b267b0995e1ef81cc038d07bf2c5a2c45317b0c4` from https://github.com/undelimited/ffmpeg-ha/commits/001-avabort
-  * [1f9a052b5a543c0a96463ca6fbc4c2f6bc696fdd](https://dev.azure.com/GenetecCentral/InnerSource/_git/Genetec.Video.Ffmpeg/commit/1f9a052b5a543c0a96463ca6fbc4c2f6bc696fdd) -- in the waitlist to be merged in FFmpeg `main`.
-  * [d4f06bb4c2a01fba256ff1deb8a9359e8277a787](https://dev.azure.com/GenetecCentral/InnerSource/_git/Genetec.Video.Ffmpeg/commit/d4f06bb4c2a01fba256ff1deb8a9359e8277a787) -- Fix avassert.h compilation porblem and add sourcelink.json.
+  * [533aeaf3b4cdbf1c56a3e0f2307647d313030769]() -- originally commit `328afe6508857ebe84dbb72b0afe9796be381022` from https://github.com/undelimited/ffmpeg-ha/commits/001-avabort
+  * [213508c34878fb66df1ab699b161e426c4aa83d4]() -- originally commit `b267b0995e1ef81cc038d07bf2c5a2c45317b0c4` from https://github.com/undelimited/ffmpeg-ha/commits/001-avabort
+  * [1f9a052b5a543c0a96463ca6fbc4c2f6bc696fdd]() -- in the waitlist to be merged in FFmpeg `main`.
+  * [d4f06bb4c2a01fba256ff1deb8a9359e8277a787]() -- Fix avassert.h compilation porblem and add sourcelink.json.
 
 #```bash
   git cherry-pick 533aeaf3b4cdbf1c56a3e0f2307647d313030769
@@ -79,19 +79,19 @@ IGNORE~~
   git push --set-upstream origin user/<your-user>/release/genetec/<version>
 ```
 
-# 7. Create a release branch from the Azure DevOps UI under _Repos_ > _Create Release Branch_. (See https://genetec.atlassian.net/wiki/spaces/GDevOps/pages/1002045802/Create+Release+Branch for justification)
+# 7. Create a release branch from the Azure DevOps UI under _Repos_ > _Create Release Branch_. (See  for justification)
 
     8.1 Select this repo, _master_ as the source branch, the latest commit and enter _release/genetec/<version>_ for the target branch name
 
     8.2 Click on _Create Branch_ and wait a few minutes for the branch to be created
 
-# 8. The merge will trigger a compilation pipeline that can be found [here](https://dev.azure.com/GenetecCentral/InnerSource/_build?pipelineNameFilter=Video.Ffmpeg)
+# 8. The merge will trigger a compilation pipeline that can be found [here]()
 
 # 9. Once the compilation pipeline completes, the x64 and x86 FFMPEG binaries will have been uploaded to the CommonFeed of the organisation :
-  - [ffmpeg-x64](https://dev.azure.com/GenetecCentral/InnerSource/_artifacts/feed/CommonFeed/UPack/ffmpeg-x64/overview/8.0.0-testparallel-0)
-  - [ffmpeg-x86](https://dev.azure.com/GenetecCentral/InnerSource/_artifacts/feed/CommonFeed/UPack/ffmpeg-x86/overview/8.0.0-testparallel-0)
+  - [ffmpeg-x64]()
+  - [ffmpeg-x86]()
 
-# 10. If you want to generate new nuget packages for AvCodec.Native and AvCodec, follow the instructions in the [README of the Genetec.AvCodec](https://dev.azure.com/GenetecCentral/InnerSource/_git/Genetec.AvCodec.Generator)
+# 10. If you want to generate new nuget packages for AvCodec.Native and AvCodec, follow the instructions in the [README of the Genetec.AvCodec]()
 
 
 FFmpeg README
